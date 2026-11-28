@@ -1,5 +1,6 @@
 // Web Push: VAPID keys (generated once, kept in the database), sending, and the
 // minute tick that turns each user's reminders into notifications in their timezone.
+import { sweepAttempts } from '../auth/lockout.js';
 import webpush from 'web-push';
 import { localNow, isDueToday, isDone, daySummary } from '../habits.js';
 
@@ -81,6 +82,7 @@ export async function tick(db, { now = new Date(), window = 10, send } = {}) {
     }
   }
   await db.query("DELETE FROM push_sent WHERE sent_at < now() - interval '2 days'");
+  await sweepAttempts(db);
   return { checked: rows.length, sent };
 }
 

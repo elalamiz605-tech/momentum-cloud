@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { newToken, hashToken } from '../auth/tokens.js';
 import { newRecoveryCode, hashRecoveryCode } from '../auth/recovery.js';
+import { checkLock, recordFailure, clearFailures } from '../auth/lockout.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errors.js';
@@ -46,9 +47,14 @@ export function authRoutes(db) {
 
   r.post('/login', validate(z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().min(1).max(200) })), async (req, res, next) => {
     try {
+      await checkLock(db, req.body.email);
       const [user] = await db.query('SELECT * FROM users WHERE lower(email) = $1', [req.body.email]);
       // Same answer whether the email or the password is wrong: no account enumeration.
-      if (!user || !(await verifyPassword(req.body.password, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
+      if (!user || !(await verifyPassword(req.body.password, user.password_hash))) {
+        await recordFailure(db, req.body.email);
+        throw new HttpError(401, 'invalid_credentials');
+      }
+      await clearFailures(db, req.body.email);
       res.json(await openSession(db, user, req));
     } catch (e) { next(e); }
   });
@@ -56,8 +62,13 @@ export function authRoutes(db) {
   // Forgotten password: e-mail + recovery code → new password, every session revoked, new code issued.
   r.post('/reset', validate(z.object({ email: z.string().trim().toLowerCase().max(254), code: z.string().trim().min(16).max(24), password: z.string().min(8, 'at least 8 characters').max(200) })), async (req, res, next) => {
     try {
+      await checkLock(db, req.body.email);
       const [user] = await db.query('SELECT * FROM users WHERE lower(email) = $1', [req.body.email]);
-      if (!user || !user.recovery_hash || user.recovery_hash !== hashRecoveryCode(req.body.code)) throw new HttpError(401, 'invalid_recovery');
+      if (!user || !user.recovery_hash || user.recovery_hash !== hashRecoveryCode(req.body.code)) {
+        await recordFailure(db, req.body.email);
+        throw new HttpError(401, 'invalid_recovery');
+      }
+      await clearFailures(db, req.body.email);
       const recoveryCode = newRecoveryCode();
       await db.query('UPDATE users SET password_hash = $2, recovery_hash = $3, updated_at = now() WHERE id = $1',
         [user.id, await hashPassword(req.body.password), hashRecoveryCode(recoveryCode)]);

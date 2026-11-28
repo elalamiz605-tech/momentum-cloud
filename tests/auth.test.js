@@ -122,3 +122,36 @@ test('a signed-in user can get a fresh recovery code, which replaces the old one
   assert.equal((await t.api.post('/auth/reset').send({ email: 'fresh@example.com', code: r.body.recoveryCode, password: 'new-password-456' })).status, 200);
   assert.equal((await t.api.post('/auth/recovery')).status, 401);
 });
+
+test('five wrong passwords lock the account for a minute, with the same answer for unknown e-mails', async () => {
+  await t.register('lock@example.com', 'right-password-1');
+  for (let i = 0; i < 5; i++) assert.equal((await t.api.post('/auth/login').send({ email: 'lock@example.com', password: 'wrong-password' })).status, 401);
+  let r = await t.api.post('/auth/login').send({ email: 'lock@example.com', password: 'right-password-1' });
+  assert.equal(r.status, 429);
+  assert.equal(r.body.error, 'too_many_attempts');
+  assert.ok(r.body.details.retryAfter > 0 && r.body.details.retryAfter <= 60);
+  // the recovery route is covered by the same lock
+  assert.equal((await t.api.post('/auth/reset').send({ email: 'lock@example.com', code: 'AAAA-AAAA-AAAA-AAAA', password: 'new-password-123' })).status, 429);
+  // an unknown e-mail behaves the same way
+  for (let i = 0; i < 5; i++) await t.api.post('/auth/login').send({ email: 'ghost@example.com', password: 'wrong-password' });
+  assert.equal((await t.api.post('/auth/login').send({ email: 'ghost@example.com', password: 'wrong-password' })).status, 429);
+  // lifting the lock (as time would) lets the right password in and clears the counter
+  await t.db.query("UPDATE login_attempts SET locked_until = now() - interval '1 second' WHERE email = 'lock@example.com'");
+  r = await t.api.post('/auth/login').send({ email: 'lock@example.com', password: 'right-password-1' });
+  assert.equal(r.status, 200);
+  assert.equal((await t.db.query("SELECT 1 FROM login_attempts WHERE email = 'lock@example.com'")).length, 0);
+});
+
+test('a session can be revoked individually; another user cannot revoke it', async () => {
+  const { auth } = await t.register('dev@example.com', 'my-password-123');
+  const other = await t.api.post('/auth/login').send({ email: 'dev@example.com', password: 'my-password-123' });
+  const otherAuth = { Authorization: `Bearer ${other.body.token}` };
+  const list = (await t.api.get('/me/sessions').set(auth)).body.sessions;
+  assert.equal(list.length, 2);
+  const target = list.find((s) => !s.current);
+  const stranger = await t.register('stranger@example.com');
+  assert.equal((await t.api.delete(`/me/sessions/${target.id}`).set(stranger.auth)).status, 404);
+  assert.equal((await t.api.delete(`/me/sessions/${target.id}`).set(auth)).status, 204);
+  assert.equal((await t.api.get('/me').set(otherAuth)).status, 401);
+  assert.equal((await t.api.get('/me').set(auth)).status, 200);
+});

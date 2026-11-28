@@ -25,7 +25,7 @@ export function createApp({ db, send, fetchImpl }) {
   }));
   app.use(express.json({ limit: config.maxStateBytes }));
 
-  const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest });
+  const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest || process.env.NODE_ENV === 'test' });
 
   app.get('/health', async (req, res) => {
     try {

@@ -42,6 +42,15 @@ export function meRoutes(db) {
     } catch (e) { next(e); }
   });
 
+  // Sign out one device (any of the user's own sessions).
+  r.delete('/sessions/:id', async (req, res, next) => {
+    try {
+      const rows = await db.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, req.user.id]);
+      if (!rows.length) throw new HttpError(404, 'not_found');
+      res.status(204).end();
+    } catch (e) { next(e); }
+  });
+
   r.delete('/', validate(z.object({ password: z.string() })), async (req, res, next) => {
     try {
       const [user] = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
