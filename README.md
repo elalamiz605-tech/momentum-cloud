@@ -28,6 +28,8 @@ All responses are JSON. Authenticated routes take `Authorization: Bearer <token>
 | POST | `/auth/login` | `{ email, password }` | `{ token, expiresAt, user }` · `401 invalid_credentials` |
 | POST | `/auth/reset` | `{ email, code, password }` | forgotten password: `{ token, expiresAt, user, recoveryCode }` (every session revoked, new code) · `401 invalid_recovery` |
 | POST | `/auth/recovery` | | signed in: `{ recoveryCode }` (replaces the previous one) |
+| GET · PUT | `/me/keys` | `{ salt, kdf, pwWrap, rcWrap }` | end-to-end encryption material: the data key wrapped by the password and by the recovery code; opaque to the server |
+| DELETE | `/me/sessions/:id` | | sign out one device |
 | POST | `/auth/logout` | | `204` (this session) |
 | POST | `/auth/logout-all` | | `204` (every device) |
 | GET | `/me` | | `{ user }` |

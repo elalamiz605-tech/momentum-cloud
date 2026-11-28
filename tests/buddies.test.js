@@ -40,3 +40,15 @@ test('coach status and review through the server', async () => {
   delete process.env.ANTHROPIC_API_KEY;
   assert.equal((await t.api.post('/coach/review').set(auth).send({ summary: 'Semaine du 23 au 29 nov. Réussite : 80 %.' })).status, 503);
 });
+
+test('a buddy with an encrypted state shows the digest, not the data', async () => {
+  const a = await t.register('enc-a@example.com', 'password-enc-a', { name: 'Ana' });
+  const b = await t.register('enc-b@example.com', 'password-enc-b', { name: 'Ben' });
+  const k = localNow('Europe/Madrid').key;
+  await t.api.put('/data').set(a.auth).send({ data: { enc: { v: 1, iv: 'AAAAAAAAAAAAAAAA', ct: 'x' }, meta: { updatedAt: '2026-11-28T10:00:00.000Z', today: { date: k, done: 2, total: 3, perfect: false, left: ['Nager'] }, plan: {}, bestStreak: 9 } } });
+  const inv = await t.api.post('/buddies/invite').set(a.auth);
+  await t.api.post('/buddies/join').set(b.auth).send({ code: inv.body.code });
+  const fromB = await t.api.get('/buddies?tz=Europe/Madrid').set(b.auth);
+  assert.deepEqual(fromB.body.buddies[0].today, { done: 2, total: 3, perfect: false });
+  assert.equal(fromB.body.buddies[0].bestStreak, 9);
+});

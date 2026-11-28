@@ -15,8 +15,27 @@ const stateShape = z.object({
   updatedAt: z.string().optional(),
 }).passthrough();
 
+// End-to-end encrypted shape: the state is an opaque AES-GCM blob; `meta` is the small
+// plaintext digest the server needs for push reminders and the buddy challenge.
+const name = z.string().max(80);
+const metaShape = z.object({
+  updatedAt: z.string().max(40),
+  lang: z.string().max(5).optional(),
+  dayStart: z.number().int().min(0).max(6).optional(),
+  recapTime: z.string().max(5).optional(),
+  today: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), done: z.number().int().min(0), total: z.number().int().min(0), perfect: z.boolean(), left: z.array(name).max(100) }),
+  plan: z.record(z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.object({ due: z.array(name).max(100), reminders: z.array(z.object({ name, time: z.string().regex(/^\d{2}:\d{2}$/) })).max(300) })).refine((p) => Object.keys(p).length <= 14, 'at most 14 days'),
+  bestStreak: z.number().int().min(0),
+}).strict();
+const encShape = z.object({
+  enc: z.object({ v: z.literal(1), iv: z.string().min(8).max(64), ct: z.string().min(1) }),
+  meta: metaShape,
+}).strict();
+export const isEncrypted = (data) => !!(data && data.enc && data.meta);
+
 /** Settings that must never leave the device: local tokens and keys are stripped before storage. */
 function stripSecrets(data) {
+  if (isEncrypted(data)) return data;
   const s = structuredClone(data);
   if (s.settings) {
     if (s.settings.sync) s.settings.sync = { ...s.settings.sync, token: '' };
@@ -38,7 +57,7 @@ export function dataRoutes(db) {
     } catch (e) { next(e); }
   });
 
-  r.put('/', validate(z.object({ data: stateShape, baseVersion: z.number().int().min(0).optional() })), async (req, res, next) => {
+  r.put('/', validate(z.object({ data: z.union([encShape, stateShape]), baseVersion: z.number().int().min(0).optional() })), async (req, res, next) => {
     try {
       const { data, baseVersion } = req.body;
       const [current] = await db.query('SELECT version, updated_at FROM states WHERE user_id = $1', [req.user.id]);

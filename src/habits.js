@@ -12,6 +12,9 @@ const startOfMonth = (key) => `${key.slice(0, 8)}01`;
 const nextMonth = (key) => { const [y, m] = key.split('-').map(Number); return `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01`; };
 
 /** Local "now" in a timezone: { key: 'YYYY-MM-DD', hm: 'HH:MM' }, honouring the app's day-start setting. */
+/** Settings of a state, whether it is in clear or end-to-end encrypted (then from its digest). */
+export const stateSettings = (s) => (s && s.enc && s.meta) ? s.meta : ((s && s.settings) || {});
+
 export function localNow(tz, dayStart = 0, at = new Date()) {
   const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const p = Object.fromEntries(fmt.formatToParts(at).map((x) => [x.type, x.value]));
@@ -87,8 +90,20 @@ export function currentStreak(s, h, k) {
   return n;
 }
 
+/** Summary from the plaintext digest of an end-to-end encrypted state (see routes/data.js). */
+function metaSummary(meta, k) {
+  const plan = (meta.plan && meta.plan[k]) || { due: [], reminders: [] };
+  const isToday = meta.today && meta.today.date === k;
+  const names = isToday ? meta.today.left : plan.due;
+  const remaining = names.map((n) => ({ id: 'n:' + n, name: n, reminders: plan.reminders.filter((r) => r.name === n).map((r) => r.time) }));
+  const total = isToday ? meta.today.total : plan.due.length;
+  const done = isToday ? meta.today.done : 0;
+  return { total, done, remaining, bestStreak: meta.bestStreak || 0, perfect: isToday ? !!meta.today.perfect : false };
+}
+
 /** Today's summary for a state: due habits, done count, remaining names, best streak. */
 export function daySummary(s, k) {
+  if (s && s.enc && s.meta) return metaSummary(s.meta, k);
   const habits = (s.habits || []).filter((h) => !h.archived);
   const due = habits.filter((h) => isDueToday(s, h, k));
   const done = due.filter((h) => isDone(h, k));

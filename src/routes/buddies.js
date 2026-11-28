@@ -6,7 +6,7 @@ import { randomInt } from 'node:crypto';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
-import { localNow, daySummary } from '../habits.js';
+import { localNow, daySummary, stateSettings } from '../habits.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
 const makeCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -48,7 +48,7 @@ export function buddyRoutes(db) {
       const buddies = rows.map((x) => {
         const state = x.data || { habits: [], settings: {} };
         let key;
-        try { key = localNow(tz, state.settings?.dayStart || 0).key; } catch (_) { key = localNow('UTC').key; }
+        try { key = localNow(tz, stateSettings(state).dayStart || 0).key; } catch (_) { key = localNow('UTC').key; }
         const sum = daySummary(state, key);
         return { id: x.id, name: x.name || '…', since: x.created_at, today: { done: sum.done, total: sum.total, perfect: sum.perfect }, bestStreak: sum.bestStreak };
       });

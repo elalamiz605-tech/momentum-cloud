@@ -89,3 +89,21 @@ test('/push/tick is public and idempotent', async () => {
   const r = await t.api.post('/push/tick');
   assert.equal(r.status, 200); assert.ok('sent' in r.body);
 });
+
+test('tick reads reminders from the digest of an encrypted state', async () => {
+  const { auth } = await t.register('tick-enc@example.com');
+  await t.api.post('/push/subscribe').set(auth).send(sub('https://push.example/enc'));
+  const k = todayKey();
+  const meta = { updatedAt: '2026-11-28T10:00:00.000Z', lang: 'es', recapTime: '21:45', today: { date: k, done: 0, total: 2, perfect: false, left: ['Leer', 'Correr'] }, plan: { [k]: { due: ['Leer', 'Correr'], reminders: [{ name: 'Leer', time: '08:15' }] } }, bestStreak: 3 };
+  await t.api.put('/data').set(auth).send({ data: { enc: { v: 1, iv: 'AAAAAAAAAAAAAAAA', ct: 'x' }, meta } });
+  const before = t.sent.length;
+  await tick(t.db, { now: atMadrid('08:20'), window: 10, send: async (s, payload) => { t.sent.push({ endpoint: s.endpoint, payload: JSON.parse(payload) }); } });
+  const mine = t.sent.slice(before).filter((x) => x.endpoint === 'https://push.example/enc');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].payload.title, 'Leer');
+  assert.match(mine[0].payload.body, /08:15/);
+  await tick(t.db, { now: atMadrid('21:50'), window: 10, send: async (s, payload) => { t.sent.push({ endpoint: s.endpoint, payload: JSON.parse(payload) }); } });
+  const recap = t.sent.slice(before).filter((x) => x.endpoint === 'https://push.example/enc' && x.payload.tag === 'recap');
+  assert.equal(recap.length, 1);
+  assert.match(recap[0].payload.title, /2 hábitos/);
+});

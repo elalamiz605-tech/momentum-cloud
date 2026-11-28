@@ -62,3 +62,27 @@ test('delete data empties the server copy only', async () => {
   assert.equal((await t.api.get('/data').set(auth)).status, 404);
   assert.equal((await t.api.get('/me').set(auth)).status, 200);
 });
+
+test('an end-to-end encrypted state is stored as is, and its digest drives buddies and reminders', async () => {
+  const { auth } = await t.register('e2e@example.com');
+  const today = new Date().toISOString().slice(0, 10);
+  const enc = { v: 1, iv: 'AAAAAAAAAAAAAAAA', ct: 'opaque-ciphertext' };
+  const meta = { updatedAt: '2026-11-28T10:00:00.000Z', lang: 'fr', dayStart: 0, recapTime: '21:00', today: { date: today, done: 1, total: 2, perfect: false, left: ['Lire'] }, plan: { [today]: { due: ['Lire', 'Marcher'], reminders: [{ name: 'Lire', time: '21:30' }] } }, bestStreak: 4 };
+  let res = await t.api.put('/data').set(auth).send({ data: { enc, meta } });
+  assert.equal(res.status, 200);
+  res = await t.api.get('/data').set(auth);
+  assert.deepEqual(res.body.data.enc, enc);
+  assert.equal(res.body.data.meta.today.left[0], 'Lire');
+  // the digest is validated strictly: unknown fields and oversized plans are refused
+  assert.equal((await t.api.put('/data').set(auth).send({ data: { enc, meta: { ...meta, habits: [] } } })).status, 400);
+  const big = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`2026-12-${String(i + 1).padStart(2, '0')}`, { due: [], reminders: [] }]));
+  assert.equal((await t.api.put('/data').set(auth).send({ data: { enc, meta: { ...meta, plan: big } } })).status, 400);
+  // keys material round-trips and is opaque
+  assert.equal((await t.api.get('/me/keys').set(auth)).status, 404);
+  const keys = { salt: 'c2FsdHNhbHRzYWx0c2FsdA', kdf: { name: 'PBKDF2', iter: 600000, hash: 'SHA-256' }, pwWrap: { iv: 'AAAAAAAAAAAAAAAA', ct: 'd3JhcHBlZC1ieS1wYXNzd29yZA' }, rcWrap: { iv: 'BBBBBBBBBBBBBBBB', ct: 'd3JhcHBlZC1ieS1yZWNvdmVyeQ' } };
+  assert.equal((await t.api.put('/me/keys').set(auth).send(keys)).status, 204);
+  const got = await t.api.get('/me/keys').set(auth);
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.body.pwWrap, keys.pwWrap);
+  assert.equal((await t.api.put('/me/keys').set(auth).send({ ...keys, kdf: { ...keys.kdf, iter: 10 } })).status, 400);
+});

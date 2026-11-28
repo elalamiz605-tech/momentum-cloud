@@ -2,7 +2,7 @@
 // minute tick that turns each user's reminders into notifications in their timezone.
 import { sweepAttempts } from '../auth/lockout.js';
 import webpush from 'web-push';
-import { localNow, isDueToday, isDone, daySummary } from '../habits.js';
+import { localNow, isDueToday, isDone, daySummary, stateSettings } from '../habits.js';
 
 const SUBJECT = process.env.VAPID_SUBJECT || 'mailto:elalamiz605-tech@users.noreply.github.com';
 let keys = null;
@@ -46,7 +46,7 @@ const TEXT = {
   en: { time: (t) => `It's time! Planned at ${t}.`, recap1: 'One habit left today', recap: (n) => `${n} habits left today` },
   ar: { time: (t) => `حان الوقت! مخطط في ${t}.`, recap1: 'بقيت عادة واحدة اليوم', recap: (n) => `بقيت ${n} عادات اليوم` },
 };
-const textFor = (s) => TEXT[(s.settings && s.settings.lang) || 'en'] || TEXT.en;
+const textFor = (s) => TEXT[stateSettings(s).lang || 'en'] || TEXT.en;
 
 /**
  * One pass: for every subscription, read its user's state in the subscription's timezone
@@ -61,7 +61,7 @@ export async function tick(db, { now = new Date(), window = 10, send } = {}) {
   let sent = 0;
   for (const row of rows) {
     const state = row.data;
-    const { key, hm } = localNow(row.tz, state.settings?.dayStart || 0, now);
+    const { key, hm } = localNow(row.tz, stateSettings(state).dayStart || 0, now);
     const T = textFor(state);
     const summary = daySummary(state, key);
     const due = [];
@@ -70,7 +70,7 @@ export async function tick(db, { now = new Date(), window = 10, send } = {}) {
         if (inWindow(time, hm, window)) due.push({ key: `${key}|${h.id}|${time}`, title: h.name, body: T.time(time), tag: `habit-${h.id}` });
       }
     }
-    const recap = state.settings?.recapTime;
+    const recap = stateSettings(state).recapTime;
     if (recap && summary.remaining.length && inWindow(recap, hm, window)) {
       due.push({ key: `${key}|recap`, title: summary.remaining.length === 1 ? T.recap1 : T.recap(summary.remaining.length), body: summary.remaining.map((h) => h.name).join(' · '), tag: 'recap' });
     }

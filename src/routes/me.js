@@ -42,6 +42,28 @@ export function meRoutes(db) {
     } catch (e) { next(e); }
   });
 
+  // End-to-end encryption material: salt, KDF parameters and the data key wrapped by the
+  // password-derived key and by the recovery-code-derived key. Opaque to the server.
+  const wrap = z.object({ iv: z.string().min(8).max(64), ct: z.string().min(8).max(512) });
+  r.get('/keys', async (req, res, next) => {
+    try {
+      const [k] = await db.query('SELECT salt, kdf, pw_wrap, rc_wrap, updated_at FROM user_keys WHERE user_id = $1', [req.user.id]);
+      if (!k) throw new HttpError(404, 'no_keys');
+      res.json({ salt: k.salt, kdf: k.kdf, pwWrap: k.pw_wrap, rcWrap: k.rc_wrap, updatedAt: k.updated_at });
+    } catch (e) { next(e); }
+  });
+  r.put('/keys', validate(z.object({ salt: z.string().min(16).max(128), kdf: z.object({ name: z.string().max(20), iter: z.number().int().min(100000).max(5000000), hash: z.string().max(20) }), pwWrap: wrap, rcWrap: wrap })), async (req, res, next) => {
+    try {
+      const { salt, kdf, pwWrap, rcWrap } = req.body;
+      await db.query(
+        `INSERT INTO user_keys (user_id, salt, kdf, pw_wrap, rc_wrap, updated_at) VALUES ($1, $2, $3, $4, $5, now())
+         ON CONFLICT (user_id) DO UPDATE SET salt = EXCLUDED.salt, kdf = EXCLUDED.kdf, pw_wrap = EXCLUDED.pw_wrap, rc_wrap = EXCLUDED.rc_wrap, updated_at = now()`,
+        [req.user.id, salt, JSON.stringify(kdf), JSON.stringify(pwWrap), JSON.stringify(rcWrap)],
+      );
+      res.status(204).end();
+    } catch (e) { next(e); }
+  });
+
   // Sign out one device (any of the user's own sessions).
   r.delete('/sessions/:id', async (req, res, next) => {
     try {
