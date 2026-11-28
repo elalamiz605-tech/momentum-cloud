@@ -8,7 +8,7 @@ import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { config } from '../config.js';
 
-const LANG_NAME = { fr: 'français', es: 'español', en: 'English' };
+const LANG_NAME = { fr: 'français', es: 'español', en: 'English', ar: 'arabe (العربية)' };
 const SYSTEM = `Tu es le coach de Momentum, une application d'habitudes. Tu écris le bilan hebdomadaire d'une personne à partir de ses données.
 Ton : chaleureux, direct, concret, jamais moralisateur. Tu parles à la deuxième personne. Pas de titres, pas de listes à puces, pas d'emoji.
 Structure en trois courts paragraphes : (1) ce qui a bien marché cette semaine, avec les chiffres qui comptent ; (2) ce qui a coincé, et pourquoi d'après les données, sans culpabiliser ; (3) UNE seule chose à changer la semaine prochaine, précise et faisable (un horaire, une fréquence, un objectif réduit), en expliquant le principe « jamais deux fois » si la personne a raté deux fois de suite.
@@ -22,7 +22,7 @@ export function coachRoutes(db, { fetchImpl = fetch } = {}) {
   r.use(requireAuth(db));
   r.use(rateLimit({ windowMs: 24 * 3600e3, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest, keyGenerator: (req) => req.user.id }));
 
-  r.post('/review', validate(z.object({ summary: z.string().min(20).max(8000), lang: z.enum(['en', 'fr', 'es']).optional().default('en'), name: z.string().max(30).optional().default('') })), async (req, res, next) => {
+  r.post('/review', validate(z.object({ summary: z.string().min(20).max(8000), lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'), name: z.string().max(30).optional().default('') })), async (req, res, next) => {
     try {
       if (!coachEnabled()) throw new HttpError(503, 'coach_disabled');
       const { summary, lang, name } = req.body;

@@ -43,6 +43,7 @@ const TEXT = {
   fr: { time: (t) => `C'est l'heure ! Prévu à ${t}.`, recap1: 'Il reste une habitude aujourd’hui', recap: (n) => `Il reste ${n} habitudes aujourd’hui` },
   es: { time: (t) => `¡Es la hora! Previsto a las ${t}.`, recap1: 'Queda un hábito hoy', recap: (n) => `Quedan ${n} hábitos hoy` },
   en: { time: (t) => `It's time! Planned at ${t}.`, recap1: 'One habit left today', recap: (n) => `${n} habits left today` },
+  ar: { time: (t) => `حان الوقت! مخطط في ${t}.`, recap1: 'بقيت عادة واحدة اليوم', recap: (n) => `بقيت ${n} عادات اليوم` },
 };
 const textFor = (s) => TEXT[(s.settings && s.settings.lang) || 'en'] || TEXT.en;
 

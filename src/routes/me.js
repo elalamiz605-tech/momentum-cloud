@@ -13,7 +13,7 @@ export function meRoutes(db) {
 
   r.get('/', (req, res) => res.json({ user: publicUser(req.user) }));
 
-  r.patch('/', validate(z.object({ name: z.string().trim().max(30).optional(), lang: z.enum(['en', 'fr', 'es']).optional() })), async (req, res, next) => {
+  r.patch('/', validate(z.object({ name: z.string().trim().max(30).optional(), lang: z.enum(['en', 'fr', 'es', 'ar']).optional() })), async (req, res, next) => {
     try {
       const { name, lang } = req.body;
       const [user] = await db.query(

@@ -13,7 +13,7 @@ const credentials = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8, 'at least 8 characters').max(200),
   name: z.string().trim().max(30).optional().default(''),
-  lang: z.enum(['en', 'fr', 'es']).optional().default('en'),
+  lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'),
 });
 
 export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at });
