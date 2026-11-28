@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { testApp } from './helpers.js';
+import { totpAt, counterNow, verifyTotp, base32Decode, base32Encode } from '../src/auth/totp.js';
 
 const t = await testApp();
 after(() => t.close());
@@ -15,7 +16,7 @@ test('register returns a token and the user, without the password hash', async (
   const { res } = await t.register('new@example.com', 'a-strong-password', { name: 'Ziad', lang: 'fr' });
   assert.equal(res.status, 201);
   assert.ok(res.body.token.length > 30);
-  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'id', 'lang', 'name']);
+  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'id', 'lang', 'name', 'totp']);
   assert.match(res.body.recoveryCode, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
   assert.equal(res.body.user.name, 'Ziad');
 });
@@ -154,4 +155,47 @@ test('a session can be revoked individually; another user cannot revoke it', asy
   assert.equal((await t.api.delete(`/me/sessions/${target.id}`).set(auth)).status, 204);
   assert.equal((await t.api.get('/me').set(otherAuth)).status, 401);
   assert.equal((await t.api.get('/me').set(auth)).status, 200);
+});
+
+test('totp: reference vector, base32 round trip, replay refused', () => {
+  // RFC 6238 test vector (SHA1, secret "12345678901234567890") at t = 59 s → counter 1 → 287082
+  const secret = base32Encode(Buffer.from('12345678901234567890'));
+  assert.equal(totpAt(secret, 1), '287082');
+  assert.equal(base32Decode(secret).toString(), '12345678901234567890');
+  const now = Date.now();
+  const code = totpAt(secret, counterNow(now));
+  const c = verifyTotp(secret, code, { at: now });
+  assert.ok(c > 0);
+  assert.equal(verifyTotp(secret, code, { at: now, notBefore: c }), 0); // same code again: replay
+  assert.equal(verifyTotp(secret, '000000', { at: now }) === 0 || code === '000000', true);
+});
+
+test('2fa: setup needs the password, enable needs a valid code, then login needs password + code', async () => {
+  const { auth } = await t.register('two@example.com', 'two-factor-pass');
+  assert.equal((await t.api.post('/me/2fa/setup').set(auth).send({ password: 'wrong' })).status, 401);
+  const setup = await t.api.post('/me/2fa/setup').set(auth).send({ password: 'two-factor-pass' });
+  assert.equal(setup.status, 200);
+  assert.match(setup.body.otpauth, /^otpauth:\/\/totp\/Momentum:two%40example.com\?secret=/);
+  // not active yet: login without code still works
+  assert.equal((await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass' })).status, 200);
+  assert.equal((await t.api.post('/me/2fa/enable').set(auth).send({ code: '000000' })).status, 401);
+  const code = () => totpAt(setup.body.secret, counterNow());
+  assert.equal((await t.api.post('/me/2fa/enable').set(auth).send({ code: code() })).status, 204);
+  assert.equal((await t.api.get('/me').set(auth)).body.user.totp, true);
+  // login: password alone → totp_required; wrong code → totp_invalid; right code → session
+  let r = await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass' });
+  assert.equal(r.status, 401); assert.equal(r.body.error, 'totp_required');
+  r = await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass', code: '123456' });
+  assert.equal(r.status, 401); assert.equal(r.body.error, 'totp_invalid');
+  // the code used to enable cannot be replayed in the same step; the next step's code works
+  const next = totpAt(setup.body.secret, counterNow() + 1);
+  r = await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass', code: next });
+  assert.equal(r.status, 200);
+  // disable needs password + code
+  const auth2 = { Authorization: `Bearer ${r.body.token}` };
+  assert.equal((await t.api.post('/me/2fa/disable').set(auth2).send({ password: 'two-factor-pass', code: '000000' })).status, 401);
+  // (as if 30 s had passed: the step used at login is behind us)
+  await t.db.query("UPDATE users SET totp_last = 0 WHERE email = 'two@example.com'");
+  assert.equal((await t.api.post('/me/2fa/disable').set(auth2).send({ password: 'two-factor-pass', code: code() })).status, 204);
+  assert.equal((await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass' })).status, 200);
 });

@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { newToken, hashToken } from '../auth/tokens.js';
 import { newRecoveryCode, hashRecoveryCode } from '../auth/recovery.js';
 import { checkLock, recordFailure, clearFailures } from '../auth/lockout.js';
+import { verifyTotp } from '../auth/totp.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errors.js';
@@ -17,7 +18,7 @@ const credentials = z.object({
   lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'),
 });
 
-export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at });
+export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at, totp: !!u.totp_enabled });
 
 async function openSession(db, user, req) {
   const token = newToken();
@@ -45,7 +46,7 @@ export function authRoutes(db) {
     } catch (e) { next(e); }
   });
 
-  r.post('/login', validate(z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().min(1).max(200) })), async (req, res, next) => {
+  r.post('/login', validate(z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().min(1).max(200), code: z.string().trim().max(12).optional() })), async (req, res, next) => {
     try {
       await checkLock(db, req.body.email);
       const [user] = await db.query('SELECT * FROM users WHERE lower(email) = $1', [req.body.email]);
@@ -53,6 +54,13 @@ export function authRoutes(db) {
       if (!user || !(await verifyPassword(req.body.password, user.password_hash))) {
         await recordFailure(db, req.body.email);
         throw new HttpError(401, 'invalid_credentials');
+      }
+      if (user.totp_enabled) {
+        // Second factor: the password alone opens nothing. A code is accepted once (no replay).
+        if (!req.body.code) throw new HttpError(401, 'totp_required');
+        const counter = verifyTotp(user.totp_secret, req.body.code, { notBefore: Number(user.totp_last) });
+        if (!counter) { await recordFailure(db, req.body.email); throw new HttpError(401, 'totp_invalid'); }
+        await db.query('UPDATE users SET totp_last = $2 WHERE id = $1', [user.id, counter]);
       }
       await clearFailures(db, req.body.email);
       res.json(await openSession(db, user, req));

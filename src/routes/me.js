@@ -6,6 +6,7 @@ import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { publicUser } from './auth.js';
+import { newSecret, verifyTotp, otpauthURL } from '../auth/totp.js';
 
 export function meRoutes(db) {
   const r = Router();
@@ -39,6 +40,40 @@ export function meRoutes(db) {
     try {
       const rows = await db.query('SELECT id, user_agent, created_at, last_used_at, expires_at FROM sessions WHERE user_id = $1 ORDER BY last_used_at DESC', [req.user.id]);
       res.json({ sessions: rows.map((s) => ({ id: s.id, current: s.id === req.sessionId, userAgent: s.user_agent, createdAt: s.created_at, lastUsedAt: s.last_used_at, expiresAt: s.expires_at })) });
+    } catch (e) { next(e); }
+  });
+
+  // Two-factor authentication. Setup needs the password and returns a fresh secret (not yet active);
+  // enable confirms it with a first code; disable needs password and a current code.
+  r.post('/2fa/setup', validate(z.object({ password: z.string() })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT password_hash, totp_enabled FROM users WHERE id = $1', [req.user.id]);
+      if (!(await verifyPassword(req.body.password, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
+      if (user.totp_enabled) throw new HttpError(409, 'totp_already_enabled');
+      const secret = newSecret();
+      await db.query('UPDATE users SET totp_secret = $2, totp_last = 0 WHERE id = $1', [req.user.id, secret]);
+      res.json({ secret, otpauth: otpauthURL(secret, req.user.email) });
+    } catch (e) { next(e); }
+  });
+  r.post('/2fa/enable', validate(z.object({ code: z.string().trim().max(12) })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT totp_secret, totp_enabled FROM users WHERE id = $1', [req.user.id]);
+      if (!user.totp_secret || user.totp_enabled) throw new HttpError(409, 'totp_not_pending');
+      const counter = verifyTotp(user.totp_secret, req.body.code);
+      if (!counter) throw new HttpError(401, 'totp_invalid');
+      await db.query('UPDATE users SET totp_enabled = true, totp_last = $2 WHERE id = $1', [req.user.id, counter]);
+      // Enabling the second factor signs out every other device.
+      await db.query('DELETE FROM sessions WHERE user_id = $1 AND id <> $2', [req.user.id, req.sessionId]);
+      res.status(204).end();
+    } catch (e) { next(e); }
+  });
+  r.post('/2fa/disable', validate(z.object({ password: z.string(), code: z.string().trim().max(12) })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT password_hash, totp_secret, totp_enabled, totp_last FROM users WHERE id = $1', [req.user.id]);
+      if (!(await verifyPassword(req.body.password, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
+      if (user.totp_enabled && !verifyTotp(user.totp_secret, req.body.code, { notBefore: Number(user.totp_last) })) throw new HttpError(401, 'totp_invalid');
+      await db.query('UPDATE users SET totp_enabled = false, totp_secret = NULL, totp_last = 0 WHERE id = $1', [req.user.id]);
+      res.status(204).end();
     } catch (e) { next(e); }
   });
 
