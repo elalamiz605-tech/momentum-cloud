@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { newToken, hashToken } from '../auth/tokens.js';
+import { newRecoveryCode, hashRecoveryCode } from '../auth/recovery.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errors.js';
@@ -33,11 +34,13 @@ export function authRoutes(db) {
       const { email, password, name, lang } = req.body;
       const exists = await db.query('SELECT 1 FROM users WHERE lower(email) = $1', [email]);
       if (exists.length) throw new HttpError(409, 'email_taken');
+      const recoveryCode = newRecoveryCode();
       const [user] = await db.query(
-        'INSERT INTO users (email, password_hash, name, lang) VALUES ($1, $2, $3, $4) RETURNING *',
-        [email, await hashPassword(password), name, lang],
+        'INSERT INTO users (email, password_hash, name, lang, recovery_hash) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [email, await hashPassword(password), name, lang, hashRecoveryCode(recoveryCode)],
       );
-      res.status(201).json(await openSession(db, user, req));
+      // The recovery code is returned exactly once: the server only keeps its hash.
+      res.status(201).json({ ...(await openSession(db, user, req)), recoveryCode });
     } catch (e) { next(e); }
   });
 
@@ -47,6 +50,28 @@ export function authRoutes(db) {
       // Same answer whether the email or the password is wrong: no account enumeration.
       if (!user || !(await verifyPassword(req.body.password, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
       res.json(await openSession(db, user, req));
+    } catch (e) { next(e); }
+  });
+
+  // Forgotten password: e-mail + recovery code → new password, every session revoked, new code issued.
+  r.post('/reset', validate(z.object({ email: z.string().trim().toLowerCase().max(254), code: z.string().trim().min(16).max(24), password: z.string().min(8, 'at least 8 characters').max(200) })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT * FROM users WHERE lower(email) = $1', [req.body.email]);
+      if (!user || !user.recovery_hash || user.recovery_hash !== hashRecoveryCode(req.body.code)) throw new HttpError(401, 'invalid_recovery');
+      const recoveryCode = newRecoveryCode();
+      await db.query('UPDATE users SET password_hash = $2, recovery_hash = $3, updated_at = now() WHERE id = $1',
+        [user.id, await hashPassword(req.body.password), hashRecoveryCode(recoveryCode)]);
+      await db.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
+      res.json({ ...(await openSession(db, user, req)), recoveryCode });
+    } catch (e) { next(e); }
+  });
+
+  // Signed in: issue a fresh recovery code (the previous one stops working).
+  r.post('/recovery', requireAuth(db), async (req, res, next) => {
+    try {
+      const recoveryCode = newRecoveryCode();
+      await db.query('UPDATE users SET recovery_hash = $2, updated_at = now() WHERE id = $1', [req.user.id, hashRecoveryCode(recoveryCode)]);
+      res.json({ recoveryCode });
     } catch (e) { next(e); }
   });
 

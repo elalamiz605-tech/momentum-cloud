@@ -16,6 +16,7 @@ test('register returns a token and the user, without the password hash', async (
   assert.equal(res.status, 201);
   assert.ok(res.body.token.length > 30);
   assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'id', 'lang', 'name']);
+  assert.match(res.body.recoveryCode, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
   assert.equal(res.body.user.name, 'Ziad');
 });
 
@@ -87,4 +88,37 @@ test('deleting the account needs the password and removes everything', async () 
   assert.equal((await t.api.get('/me').set(auth)).status, 401);
   assert.equal((await t.db.query('SELECT 1 FROM states')).length, 0);
   assert.equal((await t.api.post('/auth/login').send({ email: 'del@example.com', password: 'delete-me-please' })).status, 401);
+});
+
+test('a forgotten password is reset with the recovery code; the code is single use and old sessions die', async () => {
+  const { res, auth } = await t.register('forgot@example.com', 'old-password-123');
+  const code = res.body.recoveryCode;
+  // wrong code → refused, same error for an unknown e-mail
+  let r = await t.api.post('/auth/reset').send({ email: 'forgot@example.com', code: 'AAAA-AAAA-AAAA-AAAA', password: 'new-password-456' });
+  assert.equal(r.status, 401);
+  assert.equal(r.body.error, 'invalid_recovery');
+  const r0 = await t.api.post('/auth/reset').send({ email: 'nobody@example.com', code, password: 'new-password-456' });
+  assert.equal(r0.status, 401);
+  assert.equal(r0.body.error, r.body.error);
+  // right code, lower case and without dashes → accepted
+  r = await t.api.post('/auth/reset').send({ email: 'Forgot@example.com', code: code.toLowerCase().replaceAll('-', ''), password: 'new-password-456' });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.token);
+  assert.notEqual(r.body.recoveryCode, code);
+  // the old session is gone, the new password works, the old one does not, the old code is dead
+  assert.equal((await t.api.get('/me').set(auth)).status, 401);
+  assert.equal((await t.api.post('/auth/login').send({ email: 'forgot@example.com', password: 'new-password-456' })).status, 200);
+  assert.equal((await t.api.post('/auth/login').send({ email: 'forgot@example.com', password: 'old-password-123' })).status, 401);
+  assert.equal((await t.api.post('/auth/reset').send({ email: 'forgot@example.com', code, password: 'another-password-789' })).status, 401);
+});
+
+test('a signed-in user can get a fresh recovery code, which replaces the old one', async () => {
+  const { res, auth } = await t.register('fresh@example.com', 'my-password-123');
+  const old = res.body.recoveryCode;
+  const r = await t.api.post('/auth/recovery').set(auth);
+  assert.equal(r.status, 200);
+  assert.match(r.body.recoveryCode, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+  assert.equal((await t.api.post('/auth/reset').send({ email: 'fresh@example.com', code: old, password: 'new-password-456' })).status, 401);
+  assert.equal((await t.api.post('/auth/reset').send({ email: 'fresh@example.com', code: r.body.recoveryCode, password: 'new-password-456' })).status, 200);
+  assert.equal((await t.api.post('/auth/recovery')).status, 401);
 });

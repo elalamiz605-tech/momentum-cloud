@@ -24,8 +24,10 @@ All responses are JSON. Authenticated routes take `Authorization: Bearer <token>
 | Method | Route | Body | Returns |
 | --- | --- | --- | --- |
 | GET | `/health` | | `{ ok, db, time }` |
-| POST | `/auth/register` | `{ email, password, name?, lang? }` | `201 { token, expiresAt, user }` · `409 email_taken` |
+| POST | `/auth/register` | `{ email, password, name?, lang? }` | `201 { token, expiresAt, user, recoveryCode }` · `409 email_taken` |
 | POST | `/auth/login` | `{ email, password }` | `{ token, expiresAt, user }` · `401 invalid_credentials` |
+| POST | `/auth/reset` | `{ email, code, password }` | forgotten password: `{ token, expiresAt, user, recoveryCode }` (every session revoked, new code) · `401 invalid_recovery` |
+| POST | `/auth/recovery` | | signed in: `{ recoveryCode }` (replaces the previous one) |
 | POST | `/auth/logout` | | `204` (this session) |
 | POST | `/auth/logout-all` | | `204` (every device) |
 | GET | `/me` | | `{ user }` |
