@@ -1,0 +1,90 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { testApp } from './helpers.js';
+
+const t = await testApp();
+after(() => t.close());
+
+test('health reports the database', async () => {
+  const res = await t.api.get('/health');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+});
+
+test('register returns a token and the user, without the password hash', async () => {
+  const { res } = await t.register('new@example.com', 'a-strong-password', { name: 'Ziad', lang: 'fr' });
+  assert.equal(res.status, 201);
+  assert.ok(res.body.token.length > 30);
+  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'id', 'lang', 'name']);
+  assert.equal(res.body.user.name, 'Ziad');
+});
+
+test('register rejects a weak password and a bad email', async () => {
+  let res = await t.api.post('/auth/register').send({ email: 'x@example.com', password: 'short' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'validation_error');
+  res = await t.api.post('/auth/register').send({ email: 'not-an-email', password: 'long-enough-pw' });
+  assert.equal(res.status, 400);
+});
+
+test('register refuses an email already taken, whatever the case', async () => {
+  await t.register('dup@example.com');
+  const res = await t.api.post('/auth/register').send({ email: 'DUP@Example.com', password: 'another-password' });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, 'email_taken');
+});
+
+test('login works with the right password and fails with the wrong one, same message either way', async () => {
+  await t.register('login@example.com', 'my-password-123');
+  let res = await t.api.post('/auth/login').send({ email: 'Login@example.com', password: 'my-password-123' });
+  assert.equal(res.status, 200);
+  assert.ok(res.body.token);
+  res = await t.api.post('/auth/login').send({ email: 'login@example.com', password: 'wrong-password' });
+  assert.equal(res.status, 401);
+  const res2 = await t.api.post('/auth/login').send({ email: 'nobody@example.com', password: 'wrong-password' });
+  assert.equal(res2.status, 401);
+  assert.equal(res.body.error, res2.body.error);
+});
+
+test('me requires a valid token; logout revokes it', async () => {
+  const { auth } = await t.register('me@example.com');
+  assert.equal((await t.api.get('/me')).status, 401);
+  assert.equal((await t.api.get('/me').set('Authorization', 'Bearer nope')).status, 401);
+  let res = await t.api.get('/me').set(auth);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.email, 'me@example.com');
+  assert.equal((await t.api.post('/auth/logout').set(auth)).status, 204);
+  assert.equal((await t.api.get('/me').set(auth)).status, 401);
+});
+
+test('patch me updates name and language; sessions are listed', async () => {
+  const { auth } = await t.register('patch@example.com');
+  const res = await t.api.patch('/me').set(auth).send({ name: 'Z', lang: 'es' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.user.name, 'Z');
+  assert.equal(res.body.user.lang, 'es');
+  const s = await t.api.get('/me/sessions').set(auth);
+  assert.equal(s.body.sessions.length, 1);
+  assert.equal(s.body.sessions[0].current, true);
+});
+
+test('changing the password signs out other devices', async () => {
+  const { auth } = await t.register('pw@example.com', 'first-password');
+  const other = await t.api.post('/auth/login').send({ email: 'pw@example.com', password: 'first-password' });
+  const otherAuth = { Authorization: `Bearer ${other.body.token}` };
+  assert.equal((await t.api.post('/me/password').set(auth).send({ current: 'wrong', next: 'second-password' })).status, 401);
+  assert.equal((await t.api.post('/me/password').set(auth).send({ current: 'first-password', next: 'second-password' })).status, 204);
+  assert.equal((await t.api.get('/me').set(otherAuth)).status, 401);
+  assert.equal((await t.api.get('/me').set(auth)).status, 200);
+  assert.equal((await t.api.post('/auth/login').send({ email: 'pw@example.com', password: 'second-password' })).status, 200);
+});
+
+test('deleting the account needs the password and removes everything', async () => {
+  const { auth } = await t.register('del@example.com', 'delete-me-please');
+  await t.api.put('/data').set(auth).send({ data: { habits: [], tasks: [] } });
+  assert.equal((await t.api.delete('/me').set(auth).send({ password: 'nope' })).status, 401);
+  assert.equal((await t.api.delete('/me').set(auth).send({ password: 'delete-me-please' })).status, 204);
+  assert.equal((await t.api.get('/me').set(auth)).status, 401);
+  assert.equal((await t.db.query('SELECT 1 FROM states')).length, 0);
+  assert.equal((await t.api.post('/auth/login').send({ email: 'del@example.com', password: 'delete-me-please' })).status, 401);
+});

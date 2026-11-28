@@ -1,0 +1,55 @@
+// GET /me · PATCH /me · POST /me/password · DELETE /me · GET /me/sessions
+import { Router } from 'express';
+import { z } from 'zod';
+import { requireAuth } from '../middleware/auth.js';
+import { validate } from '../middleware/validate.js';
+import { HttpError } from '../middleware/errors.js';
+import { hashPassword, verifyPassword } from '../auth/password.js';
+import { publicUser } from './auth.js';
+
+export function meRoutes(db) {
+  const r = Router();
+  r.use(requireAuth(db));
+
+  r.get('/', (req, res) => res.json({ user: publicUser(req.user) }));
+
+  r.patch('/', validate(z.object({ name: z.string().trim().max(30).optional(), lang: z.enum(['en', 'fr', 'es']).optional() })), async (req, res, next) => {
+    try {
+      const { name, lang } = req.body;
+      const [user] = await db.query(
+        'UPDATE users SET name = COALESCE($2, name), lang = COALESCE($3, lang), updated_at = now() WHERE id = $1 RETURNING *',
+        [req.user.id, name ?? null, lang ?? null],
+      );
+      res.json({ user: publicUser(user) });
+    } catch (e) { next(e); }
+  });
+
+  r.post('/password', validate(z.object({ current: z.string(), next: z.string().min(8).max(200) })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+      if (!(await verifyPassword(req.body.current, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
+      await db.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [req.user.id, await hashPassword(req.body.next)]);
+      // Changing the password signs out every other device.
+      await db.query('DELETE FROM sessions WHERE user_id = $1 AND id <> $2', [req.user.id, req.sessionId]);
+      res.status(204).end();
+    } catch (e) { next(e); }
+  });
+
+  r.get('/sessions', async (req, res, next) => {
+    try {
+      const rows = await db.query('SELECT id, user_agent, created_at, last_used_at, expires_at FROM sessions WHERE user_id = $1 ORDER BY last_used_at DESC', [req.user.id]);
+      res.json({ sessions: rows.map((s) => ({ id: s.id, current: s.id === req.sessionId, userAgent: s.user_agent, createdAt: s.created_at, lastUsedAt: s.last_used_at, expiresAt: s.expires_at })) });
+    } catch (e) { next(e); }
+  });
+
+  r.delete('/', validate(z.object({ password: z.string() })), async (req, res, next) => {
+    try {
+      const [user] = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+      if (!(await verifyPassword(req.body.password, user.password_hash))) throw new HttpError(401, 'invalid_credentials');
+      await db.query('DELETE FROM users WHERE id = $1', [req.user.id]); // sessions and state cascade
+      res.status(204).end();
+    } catch (e) { next(e); }
+  });
+
+  return r;
+}
