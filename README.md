@@ -12,7 +12,7 @@ Momentum (PWA, browser)  ──HTTPS/JSON──▶  Momentum Cloud (Express)  �
 | Step | What | State |
 | --- | --- | --- |
 | 1 | API, database, accounts, sessions, synced state, tests, deployment | ✅ this repository |
-| 2 | "Sign in" in the Momentum app: automatic sync between devices | next |
+| 2 | "Sign in" in the Momentum app: automatic sync between devices | ✅ in the app (Settings → Momentum Cloud account) |
 | 3 | Web Push notifications (reminders even when the app is closed, iOS included) | planned |
 | 4 | AI coach on the server (no key to paste in the app) | planned |
 
