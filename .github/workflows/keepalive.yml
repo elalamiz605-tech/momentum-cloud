@@ -1,0 +1,12 @@
+# Keeps the free Render instance awake and runs the reminder tick every 10 minutes,
+# so push notifications leave on time even when nobody has the app open.
+name: Keep alive
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -m 120 -X POST https://momentum-cloud.onrender.com/push/tick || true

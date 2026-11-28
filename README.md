@@ -13,8 +13,9 @@ Momentum (PWA, browser)  ──HTTPS/JSON──▶  Momentum Cloud (Express)  �
 | --- | --- | --- |
 | 1 | API, database, accounts, sessions, synced state, tests, deployment | ✅ this repository |
 | 2 | "Sign in" in the Momentum app: automatic sync between devices | ✅ in the app (Settings → Momentum Cloud account) |
-| 3 | Web Push notifications (reminders even when the app is closed, iOS included) | planned |
-| 4 | AI coach on the server (no key to paste in the app) | planned |
+| 3 | Web Push notifications (reminders even when the app is closed, iOS included) | ✅ `/push/*`, minute tick + keep-alive cron |
+| 4 | AI coach on the server (no key to paste in the app) | ✅ `/coach/review` (needs `ANTHROPIC_API_KEY` on the server) |
+| 5 | Buddies: an invite code links two accounts, each sees the other's day | ✅ `/buddies/*` |
 
 ## API
 
@@ -35,10 +36,28 @@ All responses are JSON. Authenticated routes take `Authorization: Bearer <token>
 | GET | `/data` | | `{ data, version, updatedAt }` · `404 no_state` |
 | PUT | `/data` | `{ data, baseVersion? }` | `{ version, updatedAt }` · `409 version_conflict { version }` |
 | DELETE | `/data` | | `204` |
+| GET | `/push/key` | | `{ publicKey }` (VAPID, generated once and stored) |
+| POST | `/push/subscribe` | `{ subscription, tz }` | `201 { ok, tz }` |
+| DELETE | `/push/subscribe` | `{ endpoint }` | `204` |
+| GET | `/push/subscriptions` | | `{ subscriptions }` |
+| POST | `/push/test` | | `{ sent, devices }` |
+| POST | `/push/tick` | | `{ checked, sent }` — public, idempotent; called every minute by the server and every 10 min by the keep-alive cron |
+| POST | `/buddies/invite` | | `201 { code, expiresAt }` (6 characters, 48 h, single use) |
+| POST | `/buddies/join` | `{ code }` | `201 { buddy }` |
+| GET | `/buddies?tz=…` | | `{ buddies: [{ id, name, today: { done, total, perfect }, bestStreak }] }` |
+| DELETE | `/buddies/:id` | | `204` |
+| GET | `/coach/status` | | `{ enabled, model }` |
+| POST | `/coach/review` | `{ summary, lang?, name? }` | `{ text }` · `503 coach_disabled` · 10 per user per day |
 
 `data` is the whole Momentum state (the same JSON the app exports). `version` increases on every write: a client sends the version it last saw as `baseVersion`, and a stale write is refused instead of silently overwriting another device. Local secrets in the state (GitHub gist token, Claude API key) are stripped before storage.
 
 Validation errors come back as `400 { error: "validation_error", details: [{ path, message }] }`.
+
+## How reminders work
+
+The app syncs its state (habits, reminder times, evening recap, day start) and each device registers a Web Push subscription with its timezone. Every minute the server computes, per subscription, which reminders came due in the last 10 minutes for habits still not done, and sends them once (`push_sent`). The free Render instance sleeps after 15 idle minutes, so a GitHub Actions cron pings `/push/tick` every 10 minutes: the 10-minute window means nothing is lost while it wakes up. Dead endpoints (410) are dropped automatically.
+
+Server-side rules live in `src/habits.js`, a port of the app's `logic.js` (frequencies, skipped days, pauses, vacations, mini versions).
 
 ## Security choices
 
@@ -67,11 +86,11 @@ curl -s -X POST localhost:3000/auth/register -H 'content-type: application/json'
 npm test
 ```
 
-15 integration tests run against an in-memory PostgreSQL (PGlite), no services needed. They cover registration, login, sessions, password change, account deletion, state round-trip, version conflicts, user isolation, secret stripping and payload limits. GitHub Actions runs them on every push.
+23 integration tests run against an in-memory PostgreSQL (PGlite), no services needed. They cover registration, login, sessions, password change, account deletion, state round-trip, version conflicts, user isolation, secret stripping, payload limits, habit rules, timezones, push subscriptions, the reminder tick, dead endpoints, buddies and the coach. GitHub Actions runs them on every push.
 
 ## Deploy
 
-**Render (free):** New → Blueprint → this repository. `render.yaml` creates the web service and the database and wires `DATABASE_URL`. Set `CORS_ORIGINS` if the app is served from another origin.
+**Render (free):** New → Blueprint → this repository. `render.yaml` creates the web service and the database and wires `DATABASE_URL`. Set `CORS_ORIGINS` if the app is served from another origin. Optional: `ANTHROPIC_API_KEY` (and `ANTHROPIC_MODEL`) in the service's Environment tab to enable the server-side coach; `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` only if you want to bring your own keys.
 
 **Docker:** `docker build -t momentum-cloud . && docker run -p 3000:3000 -e DATABASE_URL=… momentum-cloud`.
 
@@ -88,8 +107,13 @@ src/middleware/        auth (bearer → req.user), validation (zod), errors
 src/routes/auth.js     register, login, logout
 src/routes/me.js       profile, password, sessions, delete account
 src/routes/data.js     synced state with optimistic concurrency
+src/routes/push.js     Web Push subscriptions, test, tick
+src/routes/buddies.js  invite codes, buddies' day at a glance
+src/routes/coach.js    weekly review written by Claude (server-side key)
+src/push/index.js      VAPID keys, sending, the minute tick
+src/habits.js          server-side habit rules (port of the app's logic.js)
 tests/                 node:test + supertest
-render.yaml · Dockerfile · .github/workflows/ci.yml
+render.yaml · Dockerfile · .github/workflows/ci.yml · .github/workflows/keepalive.yml
 ```
 
 ## Author

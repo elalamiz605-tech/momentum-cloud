@@ -7,9 +7,12 @@ import { config } from './config.js';
 import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { dataRoutes } from './routes/data.js';
+import { pushRoutes } from './routes/push.js';
+import { buddyRoutes } from './routes/buddies.js';
+import { coachRoutes, coachEnabled } from './routes/coach.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 
-export function createApp({ db }) {
+export function createApp({ db, send, fetchImpl }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Render / Fly: real client IP for rate limiting
@@ -27,12 +30,15 @@ export function createApp({ db }) {
   app.get('/health', async (req, res) => {
     try {
       await db.query('SELECT 1');
-      res.json({ ok: true, db: db.kind, time: new Date().toISOString() });
+      res.json({ ok: true, db: db.kind, time: new Date().toISOString(), push: true, coach: coachEnabled() });
     } catch (_) { res.status(503).json({ ok: false }); }
   });
   app.use('/auth', authLimiter, authRoutes(db));
   app.use('/me', meRoutes(db));
   app.use('/data', dataRoutes(db));
+  app.use('/push', pushRoutes(db, { send }));
+  app.use('/buddies', buddyRoutes(db));
+  app.use('/coach', coachRoutes(db, { fetchImpl }));
 
   app.use(notFound);
   app.use(errorHandler);
