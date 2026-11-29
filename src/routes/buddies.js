@@ -61,7 +61,8 @@ export function buddyRoutes(db) {
   r.delete('/:id', async (req, res, next) => {
     try {
       if (!isUuid(req.params.id)) throw new HttpError(404, 'not_found');
-      await db.query('DELETE FROM buddies WHERE (user_id = $1 AND buddy_id = $2) OR (user_id = $2 AND buddy_id = $1)', [req.user.id, req.params.id]);
+      const gone = await db.query('DELETE FROM buddies WHERE (user_id = $1 AND buddy_id = $2) OR (user_id = $2 AND buddy_id = $1) RETURNING user_id', [req.user.id, req.params.id]);
+      if (!gone.length) throw new HttpError(404, 'not_found');
       res.status(204).end();
     } catch (e) { next(e); }
   });
