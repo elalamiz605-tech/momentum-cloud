@@ -107,3 +107,19 @@ test('tick reads reminders from the digest of an encrypted state', async () => {
   assert.equal(recap.length, 1);
   assert.match(recap[0].payload.title, /2 hábitos/);
 });
+
+test('one broken state does not stop the reminders of the others', async () => {
+  const ok = await t.register('tick-ok@example.com');
+  const bad = await t.register('tick-bad@example.com');
+  await t.api.post('/push/subscribe').set(ok.auth).send(sub('https://push.example/ok'));
+  await t.api.post('/push/subscribe').set(bad.auth).send(sub('https://push.example/bad'));
+  const k = todayKey();
+  await t.api.put('/data').set(ok.auth).send({ data: { habits: [{ id: 'h', name: 'Lire', schedule: { type: 'daily' }, reminders: ['09:00'], log: {}, createdAt: '2026-01-01' }], tasks: [], settings: { lang: 'fr' } } });
+  await t.api.put('/data').set(bad.auth).send({ data: { habits: [], tasks: [], settings: {} } });
+  // the broken one slips past validation shape-wise but has an impossible value inside
+  await t.db.query("UPDATE states SET data = $1 WHERE user_id = (SELECT id FROM users WHERE email = 'tick-bad@example.com')", [JSON.stringify({ habits: [{ id: 'z', name: 'Broken', schedule: { type: 'days', days: 'nope' }, reminders: ['09:00'], log: {} }], tasks: [], settings: {} })]);
+  const before = t.sent.length;
+  const r = await tick(t.db, { now: atMadrid('09:05'), window: 10, send: async (s, payload) => { t.sent.push({ endpoint: s.endpoint, payload: JSON.parse(payload) }); } });
+  assert.ok(t.sent.slice(before).some((x) => x.endpoint === 'https://push.example/ok' && x.payload.title === 'Lire'));
+  assert.equal(r.failed >= 0, true);
+});

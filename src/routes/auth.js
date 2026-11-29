@@ -85,10 +85,17 @@ export function authRoutes(db) {
     } catch (e) { next(e); }
   });
 
-  // Signed in: issue a fresh recovery code (the previous one stops working).
-  r.post('/recovery', requireAuth(db), async (req, res, next) => {
+  // Signed in: issue a fresh recovery code (the previous one stops working). With end-to-end
+  // encryption the client generates the code itself and sends it with the data key re-wrapped by
+  // it, so hash and envelope change together: a failure leaves the old code and envelope intact.
+  const wrap = z.object({ iv: z.string().min(8).max(64), ct: z.string().min(8).max(512) });
+  r.post('/recovery', requireAuth(db), validate(z.object({ code: z.string().regex(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/).optional(), rcWrap: wrap.optional() })), async (req, res, next) => {
     try {
-      const recoveryCode = newRecoveryCode();
+      const recoveryCode = req.body.code || newRecoveryCode();
+      if (req.body.rcWrap) {
+        const rows = await db.query('UPDATE user_keys SET rc_wrap = $2, updated_at = now() WHERE user_id = $1 RETURNING user_id', [req.user.id, JSON.stringify(req.body.rcWrap)]);
+        if (!rows.length) throw new HttpError(409, 'no_keys');
+      }
       await db.query('UPDATE users SET recovery_hash = $2, updated_at = now() WHERE id = $1', [req.user.id, hashRecoveryCode(recoveryCode)]);
       res.json({ recoveryCode });
     } catch (e) { next(e); }

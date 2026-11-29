@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
-import { validate } from '../middleware/validate.js';
+import { validate, isUuid } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { publicUser } from './auth.js';
@@ -102,6 +102,7 @@ export function meRoutes(db) {
   // Sign out one device (any of the user's own sessions).
   r.delete('/sessions/:id', async (req, res, next) => {
     try {
+      if (!isUuid(req.params.id)) throw new HttpError(404, 'not_found');
       const rows = await db.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, req.user.id]);
       if (!rows.length) throw new HttpError(404, 'not_found');
       res.status(204).end();

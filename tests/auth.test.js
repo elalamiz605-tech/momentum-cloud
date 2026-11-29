@@ -199,3 +199,14 @@ test('2fa: setup needs the password, enable needs a valid code, then login needs
   assert.equal((await t.api.post('/me/2fa/disable').set(auth2).send({ password: 'two-factor-pass', code: code() })).status, 204);
   assert.equal((await t.api.post('/auth/login').send({ email: 'two@example.com', password: 'two-factor-pass' })).status, 200);
 });
+
+test('recovery rotation with a client-made code updates hash and envelope together', async () => {
+  const { auth } = await t.register('rot@example.com', 'rotate-pass-123');
+  const keys = { salt: 'c2FsdHNhbHRzYWx0c2FsdA', kdf: { name: 'PBKDF2', iter: 600000, hash: 'SHA-256' }, pwWrap: { iv: 'AAAAAAAAAAAAAAAA', ct: 'd3JhcHBlZC1ieS1wYXNzd29yZA' }, rcWrap: { iv: 'BBBBBBBBBBBBBBBB', ct: 'd3JhcHBlZC1ieS1yZWNvdmVyeQ' } };
+  await t.api.put('/me/keys').set(auth).send(keys);
+  const r = await t.api.post('/auth/recovery').set(auth).send({ code: 'ABCD-EFGH-JKLM-NPQR', rcWrap: { iv: 'CCCCCCCCCCCCCCCC', ct: 'bmV3LXdyYXAtYnktbmV3LWNvZGU' } });
+  assert.equal(r.status, 200); assert.equal(r.body.recoveryCode, 'ABCD-EFGH-JKLM-NPQR');
+  assert.equal((await t.api.get('/me/keys').set(auth)).body.rcWrap.iv, 'CCCCCCCCCCCCCCCC');
+  assert.equal((await t.api.post('/auth/recovery').set(auth).send({ code: 'bad' })).status, 400);
+  assert.equal((await t.api.post('/auth/reset').send({ email: 'rot@example.com', code: 'abcd efgh jklm npqr', password: 'after-rotate-1' })).status, 200);
+});

@@ -27,7 +27,7 @@ All responses are JSON. Authenticated routes take `Authorization: Bearer <token>
 | POST | `/auth/register` | `{ email, password, name?, lang? }` | `201 { token, expiresAt, user, recoveryCode }` · `409 email_taken` |
 | POST | `/auth/login` | `{ email, password }` | `{ token, expiresAt, user }` · `401 invalid_credentials` |
 | POST | `/auth/reset` | `{ email, code, password }` | forgotten password: `{ token, expiresAt, user, recoveryCode }` (every session revoked, new code) · `401 invalid_recovery` |
-| POST | `/auth/recovery` | | signed in: `{ recoveryCode }` (replaces the previous one) |
+| POST | `/auth/recovery` | `{ code?, rcWrap? }` | signed in: `{ recoveryCode }` (replaces the previous one; with end-to-end encryption the client sends its own code and the re-wrapped key so both change atomically) |
 | POST | `/me/2fa/setup` · `/me/2fa/enable` · `/me/2fa/disable` | `{ password }` · `{ code }` · `{ password, code }` | two-factor authentication (TOTP); once enabled, `/auth/login` needs `code` and answers `401 totp_required` without it |
 | GET · PUT | `/me/keys` | `{ salt, kdf, pwWrap, rcWrap }` | end-to-end encryption material: the data key wrapped by the password and by the recovery code; opaque to the server |
 | DELETE | `/me/sessions/:id` | | sign out one device |
@@ -68,6 +68,8 @@ Server-side rules live in `src/habits.js`, a port of the app's `logic.js` (frequ
 
 - Passwords hashed with bcrypt (12 rounds); login never says whether the email exists.
 - Session tokens are 32 random bytes; only their SHA-256 hash is stored, with a 30-day expiry. Changing the password revokes other sessions.
+- `PUT /data` is atomic: an existing state is only replaced when the request names its current version (otherwise `409`).
+- `POST /push/tick` can be protected with the `TICK_SECRET` environment variable (header `x-tick-secret`); the keep-alive job must then send it.
 - `helmet` headers, strict CORS (the Momentum origin and localhost only), rate limiting on `/auth/*`, 2 MB body limit, every input validated with zod.
 - Deleting the account cascades to sessions and data.
 

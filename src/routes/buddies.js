@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { localNow, daySummary, stateSettings } from '../habits.js';
+import { isUuid } from '../middleware/validate.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
 const makeCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -49,7 +50,8 @@ export function buddyRoutes(db) {
         const state = x.data || { habits: [], settings: {} };
         let key;
         try { key = localNow(tz, stateSettings(state).dayStart || 0).key; } catch (_) { key = localNow('UTC').key; }
-        const sum = daySummary(state, key);
+        let sum;
+        try { sum = daySummary(state, key); } catch (_) { sum = { done: 0, total: 0, perfect: false, bestStreak: 0 }; }
         return { id: x.id, name: x.name || '…', since: x.created_at, today: { done: sum.done, total: sum.total, perfect: sum.perfect }, bestStreak: sum.bestStreak };
       });
       res.json({ buddies });
@@ -58,6 +60,7 @@ export function buddyRoutes(db) {
 
   r.delete('/:id', async (req, res, next) => {
     try {
+      if (!isUuid(req.params.id)) throw new HttpError(404, 'not_found');
       await db.query('DELETE FROM buddies WHERE (user_id = $1 AND buddy_id = $2) OR (user_id = $2 AND buddy_id = $1)', [req.user.id, req.params.id]);
       res.status(204).end();
     } catch (e) { next(e); }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { vapidKeys, sendTo, tick } from '../push/index.js';
+import { HttpError } from '../middleware/errors.js';
 
 const subscription = z.object({
   subscription: z.object({ endpoint: z.string().url().max(2000), keys: z.object({ p256dh: z.string(), auth: z.string() }) }),
@@ -18,8 +19,13 @@ export function pushRoutes(db, { send } = {}) {
   });
 
   // The keep-alive cron and the app's own service worker both call this; it is idempotent.
+  // Called every minute by the server itself and every 10 min by the keep-alive job. With
+  // TICK_SECRET set, outside callers must present it: the pass is cheap but not free.
   r.post('/tick', async (req, res, next) => {
-    try { res.json(await tick(db, { send })); } catch (e) { next(e); }
+    try {
+      if (process.env.TICK_SECRET && req.get('x-tick-secret') !== process.env.TICK_SECRET) throw new HttpError(401, 'unauthorized');
+      res.json(await tick(db, { send }));
+    } catch (e) { next(e); }
   });
 
   r.use(requireAuth(db));

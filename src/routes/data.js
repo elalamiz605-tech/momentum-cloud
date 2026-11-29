@@ -6,9 +6,17 @@ import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 
+// Plain (legacy) state: the fields the server reads must have the right shape, the rest is free.
+const habitShape = z.object({
+  id: z.string().max(64).optional(), name: z.string().max(200).optional(), archived: z.boolean().optional(),
+  reminders: z.array(z.string().max(5)).max(3).optional(), pauses: z.array(z.object({ from: z.string(), to: z.string().optional() }).passthrough()).optional(),
+  skips: z.record(z.string(), z.unknown()).optional(), log: z.record(z.string(), z.unknown()).optional(), mini: z.record(z.string(), z.unknown()).optional(),
+  schedule: z.object({ type: z.string().max(10).optional(), days: z.array(z.number().int()).optional(), perWeek: z.number().optional(), every: z.number().optional(), perMonth: z.number().optional() }).passthrough().optional(),
+  target: z.number().optional(), createdAt: z.string().optional(),
+}).passthrough();
 const stateShape = z.object({
   version: z.number().int().optional(),
-  habits: z.array(z.record(z.string(), z.unknown())),
+  habits: z.array(habitShape),
   tasks: z.array(z.record(z.string(), z.unknown())),
   profile: z.record(z.string(), z.unknown()).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
@@ -60,18 +68,25 @@ export function dataRoutes(db) {
   r.put('/', validate(z.object({ data: z.union([encShape, stateShape]), baseVersion: z.number().int().min(0).optional() })), async (req, res, next) => {
     try {
       const { data, baseVersion } = req.body;
-      const [current] = await db.query('SELECT version, updated_at FROM states WHERE user_id = $1', [req.user.id]);
-      if (current && baseVersion !== undefined && baseVersion !== current.version) {
-        throw new HttpError(409, 'version_conflict', { version: current.version, updatedAt: current.updated_at });
+      const clean = JSON.stringify(stripSecrets(data));
+      // Optimistic concurrency, atomically: an existing state is only replaced when the caller
+      // names its current version. No version (or 0) means "I expect no state yet".
+      if (baseVersion) {
+        const [row] = await db.query(
+          'UPDATE states SET data = $2, version = version + 1, updated_at = now() WHERE user_id = $1 AND version = $3 RETURNING version, updated_at',
+          [req.user.id, clean, baseVersion],
+        );
+        if (row) return res.json({ version: row.version, updatedAt: row.updated_at });
+      } else {
+        const [row] = await db.query(
+          'INSERT INTO states (user_id, data, version, updated_at) VALUES ($1, $2, 1, now()) ON CONFLICT (user_id) DO NOTHING RETURNING version, updated_at',
+          [req.user.id, clean],
+        );
+        if (row) return res.json({ version: row.version, updatedAt: row.updated_at });
       }
-      const clean = stripSecrets(data);
-      const [row] = await db.query(
-        `INSERT INTO states (user_id, data, version, updated_at) VALUES ($1, $2, 1, now())
-         ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, version = states.version + 1, updated_at = now()
-         RETURNING version, updated_at`,
-        [req.user.id, JSON.stringify(clean)],
-      );
-      res.json({ version: row.version, updatedAt: row.updated_at });
+      const [current] = await db.query('SELECT version, updated_at FROM states WHERE user_id = $1', [req.user.id]);
+      if (!current) throw new HttpError(409, 'version_conflict', { version: 0 }); // the state vanished between the two queries
+      throw new HttpError(409, 'version_conflict', { version: current.version, updatedAt: current.updated_at });
     } catch (e) { next(e); }
   });
 

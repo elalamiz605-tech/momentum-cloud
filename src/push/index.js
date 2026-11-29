@@ -58,8 +58,22 @@ export async function tick(db, { now = new Date(), window = 10, send } = {}) {
     `SELECT p.id, p.user_id, p.endpoint, p.keys, p.tz, p.failures, s.data
        FROM push_subscriptions p JOIN states s ON s.user_id = p.user_id`,
   );
-  let sent = 0;
+  let sent = 0, failed = 0;
   for (const row of rows) {
+    try {
+      await tickRow(db, row, { now, window, send, onSent: () => sent++ });
+    } catch (e) {
+      failed++; // one malformed state must never silence everyone else's reminders
+      console.warn('push tick: skipped a subscription', row.id, e.message);
+    }
+  }
+  await db.query("DELETE FROM push_sent WHERE sent_at < now() - interval '2 days'");
+  await sweepAttempts(db);
+  return { checked: rows.length, sent, failed };
+}
+
+async function tickRow(db, row, { now, window, send, onSent }) {
+  {
     const state = row.data;
     const { key, hm } = localNow(row.tz, stateSettings(state).dayStart || 0, now);
     const T = textFor(state);
@@ -78,12 +92,9 @@ export async function tick(db, { now = new Date(), window = 10, send } = {}) {
       // Insert first, send only if new: one notification per device and per reminder.
       const inserted = await db.query('INSERT INTO push_sent (user_id, key) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key', [row.user_id, `${n.key}|${row.id}`]);
       if (!inserted.length) continue;
-      if (await sendTo(db, row, { title: n.title, body: n.body, tag: n.tag, url: './app.html#/today' }, send)) sent++;
+      if (await sendTo(db, row, { title: n.title, body: n.body, tag: n.tag, url: './app.html#/today' }, send)) onSent();
     }
   }
-  await db.query("DELETE FROM push_sent WHERE sent_at < now() - interval '2 days'");
-  await sweepAttempts(db);
-  return { checked: rows.length, sent };
 }
 
 export { isDueToday, isDone };

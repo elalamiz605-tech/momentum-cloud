@@ -86,3 +86,18 @@ test('an end-to-end encrypted state is stored as is, and its digest drives buddi
   assert.deepEqual(got.body.pwWrap, keys.pwWrap);
   assert.equal((await t.api.put('/me/keys').set(auth).send({ ...keys, kdf: { ...keys.kdf, iter: 10 } })).status, 400);
 });
+
+test('an existing state is never overwritten without its version; a bad id is a 404', async () => {
+  const { auth } = await t.register('atomic@example.com');
+  assert.equal((await t.api.put('/data').set(auth).send({ data: state() })).body.version, 1);
+  let res = await t.api.put('/data').set(auth).send({ data: state() }); // no baseVersion while a state exists
+  assert.equal(res.status, 409); assert.equal(res.body.details.version, 1);
+  res = await t.api.put('/data').set(auth).send({ data: state(), baseVersion: 0 });
+  assert.equal(res.status, 409);
+  res = await t.api.put('/data').set(auth).send({ data: state(), baseVersion: 1 });
+  assert.equal(res.body.version, 2);
+  // malformed habit fields are refused instead of poisoning reminders
+  assert.equal((await t.api.put('/data').set(auth).send({ data: state({ habits: [{ id: 'x', reminders: 5 }] }), baseVersion: 2 })).status, 400);
+  assert.equal((await t.api.delete('/buddies/not-a-uuid').set(auth)).status, 404);
+  assert.equal((await t.api.delete('/me/sessions/not-a-uuid').set(auth)).status, 404);
+});

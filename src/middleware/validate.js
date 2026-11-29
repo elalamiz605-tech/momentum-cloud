@@ -7,3 +7,6 @@ export const validate = (schema) => (req, res, next) => {
   req.body = result.data;
   next();
 };
+
+/** Path parameters that feed uuid columns: anything else is a 404, not a database error. */
+export const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
