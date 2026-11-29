@@ -7,12 +7,15 @@ import { HttpError } from '../middleware/errors.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { publicUser } from './auth.js';
 import { newSecret, verifyTotp, otpauthURL } from '../auth/totp.js';
+import { summary as referralSummary } from '../referrals.js';
 
 export function meRoutes(db) {
   const r = Router();
   r.use(requireAuth(db));
 
   r.get('/', (req, res) => res.json({ user: publicUser(req.user) }));
+
+  r.get('/referral', async (req, res, next) => { try { res.json(await referralSummary(db, req.user.id)); } catch (e) { next(e); } });
 
   r.patch('/', validate(z.object({ name: z.string().trim().max(30).optional(), lang: z.enum(['en', 'fr', 'es', 'ar']).optional() })), async (req, res, next) => {
     try {

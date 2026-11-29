@@ -10,15 +10,17 @@ import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errors.js';
 import { config } from '../config.js';
+import { codeFor, applyReferral } from '../referrals.js';
 
 const credentials = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8, 'at least 8 characters').max(200),
   name: z.string().trim().max(30).optional().default(''),
   lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'),
+  ref: z.string().trim().max(12).optional(),
 });
 
-export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at, totp: !!u.totp_enabled });
+export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at, totp: !!u.totp_enabled, proUntil: u.pro_until ? new Date(u.pro_until).toISOString() : null, refCode: u.ref_code || null });
 
 async function openSession(db, user, req) {
   const token = newToken();
@@ -33,16 +35,19 @@ export function authRoutes(db) {
 
   r.post('/register', validate(credentials), async (req, res, next) => {
     try {
-      const { email, password, name, lang } = req.body;
+      const { email, password, name, lang, ref } = req.body;
       const exists = await db.query('SELECT 1 FROM users WHERE lower(email) = $1', [email]);
       if (exists.length) throw new HttpError(409, 'email_taken');
       const recoveryCode = newRecoveryCode();
-      const [user] = await db.query(
+      let [user] = await db.query(
         'INSERT INTO users (email, password_hash, name, lang, recovery_hash) VALUES ($1, $2, $3, $4, $5) RETURNING *',
         [email, await hashPassword(password), name, lang, hashRecoveryCode(recoveryCode)],
       );
+      await codeFor(db, user.id);
+      const referred = ref ? await applyReferral(db, user.id, ref) : false;
+      [user] = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
       // The recovery code is returned exactly once: the server only keeps its hash.
-      res.status(201).json({ ...(await openSession(db, user, req)), recoveryCode });
+      res.status(201).json({ ...(await openSession(db, user, req)), recoveryCode, referred });
     } catch (e) { next(e); }
   });
 
