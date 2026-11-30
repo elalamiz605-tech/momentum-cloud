@@ -9,7 +9,7 @@ export function requireAuth(db) {
       const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
       if (!token) throw new HttpError(401, 'unauthorized');
       const rows = await db.query(
-        `SELECT s.id AS session_id, u.id, u.email, u.name, u.lang, u.created_at, u.totp_enabled, u.email_verified_at
+        `SELECT s.id AS session_id, u.id, u.email, u.name, u.lang, u.created_at, u.totp_enabled, u.email_verified_at, u.pro_until, u.ref_code
            FROM sessions s JOIN users u ON u.id = s.user_id
           WHERE s.token_hash = $1 AND s.expires_at > now()`,
         [hashToken(token)],

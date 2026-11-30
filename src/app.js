@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { authRoutes } from './routes/auth.js';
 import { mailer as defaultMailer } from './mailer.js';
+import { billingRoutes, webhookHandler } from './billing.js';
 import { meRoutes } from './routes/me.js';
 import { dataRoutes } from './routes/data.js';
 import { pushRoutes } from './routes/push.js';
@@ -25,6 +26,8 @@ export function createApp({ db, send, fetchImpl, mailer = defaultMailer }) {
     allowedHeaders: ['Content-Type', 'Authorization'],
     maxAge: 86400,
   }));
+  // Stripe signs the exact bytes it sends: this route must read the body raw, before express.json().
+  app.post('/billing/webhook', express.raw({ type: '*/*', limit: '1mb' }), webhookHandler(db));
   app.use(express.json({ limit: config.maxStateBytes }));
 
   const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest || process.env.NODE_ENV === 'test' });
@@ -42,6 +45,7 @@ export function createApp({ db, send, fetchImpl, mailer = defaultMailer }) {
   app.use('/buddies', buddyRoutes(db));
   app.use('/groups', groupRoutes(db));
   app.use('/coach', coachRoutes(db, { fetchImpl }));
+  app.use('/billing', billingRoutes(db, { fetchImpl: fetchImpl || undefined }));
 
   app.use(notFound);
   app.use(errorHandler);
