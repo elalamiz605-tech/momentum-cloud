@@ -9,6 +9,7 @@ import { meRoutes } from './routes/me.js';
 import { dataRoutes } from './routes/data.js';
 import { pushRoutes } from './routes/push.js';
 import { buddyRoutes } from './routes/buddies.js';
+import { groupRoutes } from './routes/groups.js';
 import { coachRoutes, coachEnabled } from './routes/coach.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 
@@ -38,6 +39,7 @@ export function createApp({ db, send, fetchImpl }) {
   app.use('/data', dataRoutes(db));
   app.use('/push', pushRoutes(db, { send }));
   app.use('/buddies', buddyRoutes(db));
+  app.use('/groups', groupRoutes(db));
   app.use('/coach', coachRoutes(db, { fetchImpl }));
 
   app.use(notFound);
