@@ -11,23 +11,44 @@ const COPY = {
 
 export const appUrl = () => process.env.APP_URL || 'https://elalamiz605-tech.github.io/suivi-habitudes';
 
-export function createMailer({ apiKey = process.env.RESEND_API_KEY, from = process.env.MAIL_FROM, log = console } = {}) {
+// Providers, first one configured wins:
+//  - BREVO_API_KEY + MAIL_FROM (a sender address confirmed in Brevo; no domain needed, free tier)
+//  - RESEND_API_KEY + MAIL_FROM (needs a verified domain)
+export function createMailer({
+  brevoKey = process.env.BREVO_API_KEY,
+  resendKey = process.env.RESEND_API_KEY,
+  from = process.env.MAIL_FROM,
+  fromName = process.env.MAIL_NAME || 'Momentum',
+  fetchImpl = fetch,
+  log = console,
+} = {}) {
   return async ({ to, lang = 'en', link }) => {
     const c = COPY[lang] || COPY.en;
     const text = c.body(link);
-    if (!apiKey || !from) {
-      if (config.isProduction) throw new Error('mail_not_configured');
-      log.log(`[mail disabled] to=${to}\n${text}`);
-      return { sent: false };
+    const signal = AbortSignal.timeout(8000);
+    if (brevoKey && from) {
+      const res = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': brevoKey, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sender: { email: from, name: fromName }, to: [{ email: to }], subject: c.subject, textContent: text }),
+        signal,
+      });
+      if (!res.ok) throw new Error(`mail_brevo_${res.status}`);
+      return { sent: true, provider: 'brevo' };
     }
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [to], subject: c.subject, text }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) throw new Error(`mail_http_${res.status}`);
-    return { sent: true };
+    if (resendKey && from) {
+      const res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: `${fromName} <${from}>`, to: [to], subject: c.subject, text }),
+        signal,
+      });
+      if (!res.ok) throw new Error(`mail_resend_${res.status}`);
+      return { sent: true, provider: 'resend' };
+    }
+    if (config.isProduction) throw new Error('mail_not_configured');
+    log.log(`[mail disabled] to=${to}\n${text}`);
+    return { sent: false };
   };
 }
 
