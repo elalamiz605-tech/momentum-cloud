@@ -10,7 +10,7 @@ test('a new account is unverified, gets a mail with a link, and verifies once', 
   assert.equal(res.body.user.emailVerified, false);
   assert.equal(t.outbox.filter((m) => m.to === 'v1@example.com').length, 1);
   const link = t.outbox.find((m) => m.to === 'v1@example.com').link;
-  assert.match(link, /app\.html\?verify=[A-Za-z0-9_-]{20,}#\/today$/);
+  assert.match(link, /^https:\/\/momentum-habits\.com\/app\.html\?verify=[A-Za-z0-9_-]{20,}#\/today$/);
   assert.equal((await t.api.post('/auth/verify').send({ token: 'x'.repeat(30) })).status, 400);
   const ok = await t.verify('v1@example.com');
   assert.equal(ok.status, 200); assert.equal(ok.body.user.emailVerified, true);

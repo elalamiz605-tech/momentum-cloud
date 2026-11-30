@@ -9,7 +9,7 @@ const COPY = {
   ar: { subject: 'أكّد بريدك الإلكتروني في Momentum', body: (link) => `مرحبًا بك في Momentum.\n\nأكّد بريدك الإلكتروني لفتح المجموعات ومكافآت الدعوة:\n${link}\n\nينتهي الرابط خلال 48 ساعة. إن لم تُنشئ هذا الحساب فتجاهل هذه الرسالة.` },
 };
 
-export const appUrl = () => process.env.APP_URL || 'https://elalamiz605-tech.github.io/suivi-habitudes';
+export const appUrl = () => process.env.APP_URL || 'https://momentum-habits.com';
 
 // Providers, first one configured wins:
 //  - BREVO_API_KEY + MAIL_FROM (a sender address confirmed in Brevo; no domain needed, free tier)

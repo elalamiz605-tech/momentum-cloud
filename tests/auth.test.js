@@ -210,3 +210,12 @@ test('recovery rotation with a client-made code updates hash and envelope togeth
   assert.equal((await t.api.post('/auth/recovery').set(auth).send({ code: 'bad' })).status, 400);
   assert.equal((await t.api.post('/auth/reset').send({ email: 'rot@example.com', code: 'abcd efgh jklm npqr', password: 'after-rotate-1' })).status, 200);
 });
+
+test('the official app origins are allowed by CORS, an unknown site is not', async () => {
+  for (const origin of ['https://momentum-habits.com', 'https://www.momentum-habits.com', 'https://elalamiz605-tech.github.io']) {
+    const res = await t.api.get('/health').set('Origin', origin);
+    assert.equal(res.headers['access-control-allow-origin'], origin);
+  }
+  const bad = await t.api.get('/health').set('Origin', 'https://evil.example');
+  assert.equal(bad.headers['access-control-allow-origin'], undefined);
+});
