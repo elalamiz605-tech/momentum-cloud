@@ -8,9 +8,11 @@ import { checkLock, recordFailure, clearFailures } from '../auth/lockout.js';
 import { verifyTotp } from '../auth/totp.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
+import { mailer as defaultMailer } from '../mailer.js';
 import { HttpError } from '../middleware/errors.js';
 import { config } from '../config.js';
 import { codeFor, applyReferral } from '../referrals.js';
+import { sendVerification, consumeVerification, markVerified, resendWait } from '../verify.js';
 
 const credentials = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -20,7 +22,7 @@ const credentials = z.object({
   ref: z.string().trim().max(12).optional(),
 });
 
-export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at, totp: !!u.totp_enabled, proUntil: u.pro_until ? new Date(u.pro_until).toISOString() : null, refCode: u.ref_code || null });
+export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, lang: u.lang, createdAt: u.created_at, totp: !!u.totp_enabled, emailVerified: !!u.email_verified_at, proUntil: u.pro_until ? new Date(u.pro_until).toISOString() : null, refCode: u.ref_code || null });
 
 async function openSession(db, user, req) {
   const token = newToken();
@@ -30,8 +32,11 @@ async function openSession(db, user, req) {
   return { token, expiresAt: expires.toISOString(), user: publicUser(user) };
 }
 
-export function authRoutes(db) {
+export function authRoutes(db, { mailer = defaultMailer } = {}) {
   const r = Router();
+
+  // Mail never blocks signup: a failed send is logged and the user can ask again.
+  const mailQuietly = (user) => sendVerification(db, mailer, user).catch((e) => console.error('verification mail failed:', e.message));
 
   r.post('/register', validate(credentials), async (req, res, next) => {
     try {
@@ -46,6 +51,7 @@ export function authRoutes(db) {
       await codeFor(db, user.id);
       const referred = ref ? await applyReferral(db, user.id, ref) : false;
       [user] = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+      await mailQuietly(user);
       // The recovery code is returned exactly once: the server only keeps its hash.
       res.status(201).json({ ...(await openSession(db, user, req)), recoveryCode, referred });
     } catch (e) { next(e); }
@@ -69,6 +75,27 @@ export function authRoutes(db) {
       }
       await clearFailures(db, req.body.email);
       res.json(await openSession(db, user, req));
+    } catch (e) { next(e); }
+  });
+
+  // The link in the e-mail opens the app with ?verify=TOKEN; the app posts it here.
+  r.post('/verify', validate(z.object({ token: z.string().min(20).max(120) })), async (req, res, next) => {
+    try {
+      const userId = await consumeVerification(db, req.body.token);
+      if (!userId) throw new HttpError(400, 'invalid_token');
+      await markVerified(db, userId);
+      const [user] = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+      res.json({ user: publicUser(user) });
+    } catch (e) { next(e); }
+  });
+
+  r.post('/resend', requireAuth(db), async (req, res, next) => {
+    try {
+      if (req.user.email_verified_at) return res.status(204).end();
+      const wait = await resendWait(db, req.user.id);
+      if (wait > 0) throw new HttpError(429, 'resend_wait', { retryAfter: wait });
+      try { await sendVerification(db, mailer, req.user); } catch (e) { console.error('verification mail failed:', e.message); throw new HttpError(503, 'mail_unavailable'); }
+      res.status(204).end();
     } catch (e) { next(e); }
   });
 

@@ -5,6 +5,7 @@ import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { authRoutes } from './routes/auth.js';
+import { mailer as defaultMailer } from './mailer.js';
 import { meRoutes } from './routes/me.js';
 import { dataRoutes } from './routes/data.js';
 import { pushRoutes } from './routes/push.js';
@@ -13,7 +14,7 @@ import { groupRoutes } from './routes/groups.js';
 import { coachRoutes, coachEnabled } from './routes/coach.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 
-export function createApp({ db, send, fetchImpl }) {
+export function createApp({ db, send, fetchImpl, mailer = defaultMailer }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Render / Fly: real client IP for rate limiting
@@ -34,7 +35,7 @@ export function createApp({ db, send, fetchImpl }) {
       res.json({ ok: true, db: db.kind, time: new Date().toISOString(), push: true, coach: coachEnabled() });
     } catch (_) { res.status(503).json({ ok: false }); }
   });
-  app.use('/auth', authLimiter, authRoutes(db));
+  app.use('/auth', authLimiter, authRoutes(db, { mailer }));
   app.use('/me', meRoutes(db));
   app.use('/data', dataRoutes(db));
   app.use('/push', pushRoutes(db, { send }));

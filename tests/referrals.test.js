@@ -13,7 +13,11 @@ test('every account gets a code; 5 referred friends earn 30 days of Pro, each fr
   for (let i = 1; i <= 5; i++) {
     const f = await t.api.post('/auth/register').send({ email: `friend${i}@example.com`, password: 'friend-password-1', ref: code.toLowerCase() });
     assert.equal(f.status, 201); assert.equal(f.body.referred, true);
-    const until = new Date(f.body.user.proUntil).getTime();
+    assert.equal(f.body.user.proUntil, null, 'no reward before the e-mail is confirmed');
+    assert.equal((await t.api.get('/me/referral').set(a.auth)).body.count, i - 1, 'pending friends do not count');
+    const v = await t.verify(`friend${i}@example.com`);
+    assert.equal(v.status, 200); assert.equal(v.body.user.emailVerified, true);
+    const until = new Date(v.body.user.proUntil).getTime();
     assert.ok(until > Date.now() + 6 * 864e5 && until < Date.now() + 8 * 864e5, 'friend has 7 days');
     const sum = (await t.api.get('/me/referral').set(a.auth)).body;
     assert.equal(sum.count, i);
@@ -22,6 +26,9 @@ test('every account gets a code; 5 referred friends earn 30 days of Pro, each fr
   // unknown code: account still created, not referred
   const u = await t.api.post('/auth/register').send({ email: 'nobody@example.com', password: 'nobody-password-1', ref: 'ZZZZZZ' });
   assert.equal(u.status, 201); assert.equal(u.body.referred, false);
+  // a verification token works once and cannot be reused
+  await t.verify('nobody@example.com');
+  assert.equal((await t.verify('nobody@example.com')).status, 400);
   // legacy account without a code gets one on first read
   await t.db.query("UPDATE users SET ref_code = NULL WHERE email = 'nobody@example.com'");
   const legacy = await t.api.get('/me/referral').set({ Authorization: `Bearer ${u.body.token}` });

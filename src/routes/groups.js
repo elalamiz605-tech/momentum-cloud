@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { randomInt } from 'node:crypto';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { validate, isUuid } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 
@@ -46,7 +46,7 @@ export function groupRoutes(db) {
     return out;
   };
 
-  r.post('/', validate(z.object({ name: z.string().trim().min(1).max(40) })), async (req, res, next) => {
+  r.post('/', requireVerified, validate(z.object({ name: z.string().trim().min(1).max(40) })), async (req, res, next) => {
     try {
       const [{ n }] = await db.query('SELECT count(*)::int AS n FROM group_members WHERE user_id = $1', [req.user.id]);
       if (n >= MAX_GROUPS) throw new HttpError(400, 'too_many_groups');
@@ -58,7 +58,7 @@ export function groupRoutes(db) {
     } catch (e) { next(e); }
   });
 
-  r.post('/join', validate(z.object({ code: z.string().trim().toUpperCase().length(6) })), async (req, res, next) => {
+  r.post('/join', requireVerified, validate(z.object({ code: z.string().trim().toUpperCase().length(6) })), async (req, res, next) => {
     try {
       const [g] = await db.query('SELECT id FROM groups WHERE code = $1', [req.body.code]);
       if (!g) throw new HttpError(404, 'invalid_code');

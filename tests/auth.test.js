@@ -16,7 +16,7 @@ test('register returns a token and the user, without the password hash', async (
   const { res } = await t.register('new@example.com', 'a-strong-password', { name: 'Ziad', lang: 'fr' });
   assert.equal(res.status, 201);
   assert.ok(res.body.token.length > 30);
-  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'id', 'lang', 'name', 'proUntil', 'refCode', 'totp']);
+  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'emailVerified', 'id', 'lang', 'name', 'proUntil', 'refCode', 'totp']);
   assert.match(res.body.recoveryCode, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
   assert.equal(res.body.user.name, 'Ziad');
 });

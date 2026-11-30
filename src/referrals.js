@@ -27,23 +27,19 @@ export async function grantPro(db, userId, days) {
   await db.query('UPDATE users SET pro_until = GREATEST(COALESCE(pro_until, now()), now()) + ($2 || \' days\')::interval, updated_at = now() WHERE id = $1', [userId, String(days)]);
 }
 
-/** Links a new account to the owner of `code`. Returns true when linked. */
+/** Links a new account to the owner of `code`. Rewards wait for the new account to verify its e-mail. */
 export async function applyReferral(db, newUserId, code) {
   const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (clean.length !== 6) return false;
   const [ref] = await db.query('SELECT id FROM users WHERE ref_code = $1', [clean]);
   if (!ref || ref.id === newUserId) return false;
-  const ins = await db.query('INSERT INTO referrals (referrer_id, referred_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING referrer_id', [ref.id, newUserId]);
-  if (!ins.length) return false;
-  await grantPro(db, newUserId, REFERRED_DAYS);
-  const [{ n }] = await db.query('SELECT count(*)::int AS n FROM referrals WHERE referrer_id = $1', [ref.id]);
-  if (n % REFERRALS_PER_REWARD === 0) await grantPro(db, ref.id, REFERRER_DAYS);
-  return true;
+  const ins = await db.query('INSERT INTO referrals (referrer_id, referred_id, credited) VALUES ($1, $2, false) ON CONFLICT DO NOTHING RETURNING referrer_id', [ref.id, newUserId]);
+  return ins.length > 0;
 }
 
 export async function summary(db, userId) {
   const code = await codeFor(db, userId);
-  const [{ n }] = await db.query('SELECT count(*)::int AS n FROM referrals WHERE referrer_id = $1', [userId]);
+  const [{ n }] = await db.query('SELECT count(*)::int AS n FROM referrals WHERE referrer_id = $1 AND credited = true', [userId]);
   const [u] = await db.query('SELECT pro_until FROM users WHERE id = $1', [userId]);
   return { code, count: n, perReward: REFERRALS_PER_REWARD, rewardDays: REFERRER_DAYS, proUntil: u?.pro_until ? new Date(u.pro_until).toISOString() : null };
 }

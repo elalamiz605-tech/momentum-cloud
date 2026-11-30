@@ -8,6 +8,9 @@ after(() => t.close());
 test('create, join, push summaries, leaderboard, leave', async () => {
   const a = await t.register('ga@example.com', 'password-alice', { name: 'Alice' });
   const b = await t.register('gb@example.com', 'password-bobby', { name: 'Bob' });
+  await t.verify('ga@example.com'); await t.verify('gb@example.com');
+  const unverified = await t.register('gu@example.com', 'password-unver');
+  assert.equal((await t.api.post('/groups').set(unverified.auth).send({ name: 'Nope' })).status, 403);
   const c = await t.api.post('/groups').set(a.auth).send({ name: 'Les lève-tôt' });
   assert.equal(c.status, 201); assert.match(c.body.group.code, /^[A-Z2-9]{6}$/); assert.equal(c.body.group.owner, true);
   assert.equal((await t.api.post('/groups').set(a.auth).send({ name: '' })).status, 400);
@@ -35,6 +38,7 @@ test('create, join, push summaries, leaderboard, leave', async () => {
 
 test('limits: 5 groups per user', async () => {
   const u = await t.register('gl@example.com', 'password-limit');
+  await t.verify('gl@example.com');
   for (let i = 0; i < 5; i++) assert.equal((await t.api.post('/groups').set(u.auth).send({ name: `G${i}` })).status, 201);
   assert.equal((await t.api.post('/groups').set(u.auth).send({ name: 'G6' })).status, 400);
 });
