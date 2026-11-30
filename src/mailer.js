@@ -12,9 +12,11 @@ const COPY = {
 export const appUrl = () => process.env.APP_URL || 'https://momentum-habits.com';
 
 // Providers, first one configured wins:
+//  - BIRD_API_KEY + MAIL_FROM (verified sending domain in Bird; the key prefix bk_eu1_/bk_us1_ picks the host)
 //  - BREVO_API_KEY + MAIL_FROM (a sender address confirmed in Brevo; no domain needed, free tier)
 //  - RESEND_API_KEY + MAIL_FROM (needs a verified domain)
 export function createMailer({
+  birdKey = process.env.BIRD_API_KEY,
   brevoKey = process.env.BREVO_API_KEY,
   resendKey = process.env.RESEND_API_KEY,
   from = process.env.MAIL_FROM,
@@ -26,6 +28,17 @@ export function createMailer({
     const c = COPY[lang] || COPY.en;
     const text = c.body(link);
     const signal = AbortSignal.timeout(8000);
+    if (birdKey && from) {
+      const region = (/^bk_([a-z0-9]+)_/.exec(birdKey) || [])[1] || 'eu1';
+      const res = await fetchImpl(`https://${region}.platform.bird.com/v1/email/messages`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${birdKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: { email: from, name: fromName }, to: [to], subject: c.subject, text, category: 'transactional', track_opens: false, track_clicks: false }),
+        signal,
+      });
+      if (!res.ok) throw new Error(`mail_bird_${res.status}`);
+      return { sent: true, provider: 'bird' };
+    }
     if (brevoKey && from) {
       const res = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
