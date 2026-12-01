@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { authRoutes } from './routes/auth.js';
 import { mailer as defaultMailer } from './mailer.js';
 import { billingRoutes, webhookHandler } from './billing.js';
+import { errorRoutes } from './routes/errors.js';
 import { meRoutes } from './routes/me.js';
 import { dataRoutes } from './routes/data.js';
 import { pushRoutes } from './routes/push.js';
@@ -45,6 +46,7 @@ export function createApp({ db, send, fetchImpl, mailer = defaultMailer }) {
   app.use('/buddies', buddyRoutes(db));
   app.use('/groups', groupRoutes(db));
   app.use('/coach', coachRoutes(db, { fetchImpl }));
+  app.use('/errors', errorRoutes(db));
   app.use('/billing', billingRoutes(db, { fetchImpl: fetchImpl || undefined }));
 
   app.use(notFound);
