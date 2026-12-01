@@ -29,3 +29,10 @@ La commande crée le schéma puis charge toutes les données. Elle refuse une ba
 4. Vérifie : `https://momentum-cloud.onrender.com/health` répond `"ok": true`, puis connecte-toi dans l'app.
 
 Le fichier contient les e-mails et les mots de passe hachés : il est chiffré en AES-256-GCM, ne le partage pas.
+
+## Moving to another database (e.g. Render → Neon)
+
+1. Create the new, empty Postgres (Neon: project `momentum`, direct connection string).
+2. On the Render service, set `MIGRATE_FROM_URL` to the **old** database URL, then change `DATABASE_URL` to the **new** one.
+3. On boot the server creates the schema on the new database and copies every table, but only if the new database has no users yet. The deploy log shows `Database move done: …`.
+4. Remove `MIGRATE_FROM_URL`. (Leaving it is harmless: a database that already has users is never touched.)
