@@ -17,7 +17,8 @@ jobs:
     steps:
       - name: Secrets manquants
         if: ${{ env.DATABASE_URL == '' || env.BACKUP_PASSPHRASE == '' }}
-        run: echo "Sauvegarde ignorée : ajoute les secrets DATABASE_URL et BACKUP_PASSPHRASE (voir docs/BACKUP.md)."
+        run: |
+          echo "Sauvegarde ignorée : ajoute les secrets DATABASE_URL et BACKUP_PASSPHRASE (voir docs/BACKUP.md)."
       - uses: actions/checkout@v4
         if: ${{ env.DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' }}
       - uses: actions/setup-node@v4
