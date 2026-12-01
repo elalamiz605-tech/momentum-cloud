@@ -1,0 +1,27 @@
+# Alerte de panne : toutes les heures, vérifie que le serveur ET sa base répondent, et que le site est en ligne.
+# Si une vérification échoue 3 fois de suite, le workflow échoue et GitHub t'envoie un e-mail.
+name: Surveillance
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Serveur et base de données
+        run: |
+          for i in 1 2 3; do
+            body=$(curl -fsS -m 90 https://momentum-cloud.onrender.com/health) && echo "$body" | grep -q '"ok":true' && { echo "OK : $body"; exit 0; }
+            echo "Tentative $i échouée, nouvel essai dans 30 s"; sleep 30
+          done
+          echo "::error::Le serveur Momentum Cloud ou sa base ne répond pas"; exit 1
+      - name: Site momentum-habits.com
+        run: |
+          for i in 1 2 3; do
+            curl -fsS -m 30 -o /dev/null https://momentum-habits.com/ && curl -fsS -m 30 -o /dev/null https://momentum-habits.com/app.html && { echo OK; exit 0; }
+            echo "Tentative $i échouée"; sleep 30
+          done
+          echo "::error::Le site momentum-habits.com ne répond pas"; exit 1
