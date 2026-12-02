@@ -1,4 +1,4 @@
-# One-click deployment on Render (free tier): a web service + a PostgreSQL database.
+# One-click deployment on Render (free tier): a web service. The database is on Neon (DATABASE_URL, set by hand).
 # Render → New → Blueprint → this repository.
 services:
   - type: web
@@ -14,15 +14,5 @@ services:
       # Base principale : Neon (adresse collée à la main dans Render → Environment).
       - key: DATABASE_URL
         sync: false
-      # Ancienne base Render gratuite : sert uniquement à copier les données vers Neon au démarrage
-      # (ignorée si Neon a déjà des comptes). À retirer avec le bloc `databases` une fois le déménagement vérifié.
-      - key: MIGRATE_FROM_URL
-        fromDatabase:
-          name: momentum-db
-          property: connectionString
       - key: CORS_ORIGINS
         value: https://momentum-habits.com,https://www.momentum-habits.com,https://elalamiz605-tech.github.io
-
-databases:
-  - name: momentum-db
-    plan: free
