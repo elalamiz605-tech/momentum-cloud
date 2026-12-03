@@ -51,5 +51,6 @@ test('groups need a verified e-mail and the mailer must not block signup', async
   assert.equal((await t.api.post('/groups').set(auth).send({ name: 'Trop tôt' })).status, 403);
   assert.equal((await t.api.post('/groups/join').set(auth).send({ code: 'ABCDEF' })).status, 403);
   await t.verify('v4@example.com');
+  await t.makePro('v4@example.com');
   assert.equal((await t.api.post('/groups').set(auth).send({ name: 'Ok' })).status, 201);
 });

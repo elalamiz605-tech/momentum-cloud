@@ -1,7 +1,10 @@
 // GET /me · PATCH /me · POST /me/password · DELETE /me · GET /me/sessions
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth.js';
+import rateLimit from 'express-rate-limit';
+import { requireAuth, requireVerified } from '../middleware/auth.js';
+import { config } from '../config.js';
+import { startTrial, redeemCode } from '../pro.js';
 import { validate, isUuid } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
@@ -16,6 +19,13 @@ export function meRoutes(db) {
   r.get('/', (req, res) => res.json({ user: publicUser(req.user) }));
 
   r.get('/referral', async (req, res, next) => { try { res.json(await referralSummary(db, req.user.id)); } catch (e) { next(e); } });
+
+  // Pro trial and activation codes (checked here so the server-side Pro features know about them).
+  const proLimiter = rateLimit({ windowMs: 3600e3, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest, keyGenerator: (req) => req.user.id });
+  r.post('/pro/trial', requireVerified, async (req, res, next) => { try { res.json(await startTrial(db, req.user.id)); } catch (e) { next(e); } });
+  r.post('/pro/redeem', proLimiter, validate(z.object({ code: z.string().trim().min(4).max(40) })), async (req, res, next) => {
+    try { res.json(await redeemCode(db, req.user.id, req.body.code)); } catch (e) { next(e); }
+  });
 
   r.patch('/', validate(z.object({ name: z.string().trim().max(30).optional(), lang: z.enum(['en', 'fr', 'es', 'ar']).optional() })), async (req, res, next) => {
     try {

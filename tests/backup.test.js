@@ -14,6 +14,7 @@ const PASS = 'a-long-backup-passphrase';
 async function seed() {
   const a = await t.register('bk-a@example.com', 'backup-password-a', { name: 'Alice' }); await t.verify('bk-a@example.com');
   const b = await t.register('bk-b@example.com', 'backup-password-b', { name: 'Bob' }); await t.verify('bk-b@example.com');
+  await t.makePro('bk-a@example.com');
   await t.api.put('/data').set(a.auth).send({ data: { habits: [{ id: 'h1', name: 'Run', schedule: { type: 'daily' }, log: {}, createdAt: '2026-01-01' }], tasks: [], settings: {} } });
   const g = await t.api.post('/groups').set(a.auth).send({ name: 'Les lève-tôt' });
   await t.api.post('/groups/join').set(b.auth).send({ code: g.body.group.code });

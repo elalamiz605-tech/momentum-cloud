@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
 import { config } from '../config.js';
+import { requirePro } from '../pro.js';
 
 const LANG_NAME = { fr: 'français', es: 'español', en: 'English', ar: 'arabe (العربية)' };
 const SYSTEM = `Tu es le coach de Momentum, une application d'habitudes. Tu écris le bilan hebdomadaire d'une personne à partir de ses données.
@@ -22,7 +23,7 @@ export function coachRoutes(db, { fetchImpl = fetch } = {}) {
   r.use(requireAuth(db));
   r.use(rateLimit({ windowMs: 24 * 3600e3, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, skip: () => config.isTest, keyGenerator: (req) => req.user.id }));
 
-  r.post('/review', validate(z.object({ summary: z.string().min(20).max(8000), lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'), name: z.string().max(30).optional().default('') })), async (req, res, next) => {
+  r.post('/review', requirePro, validate(z.object({ summary: z.string().min(20).max(8000), lang: z.enum(['en', 'fr', 'es', 'ar']).optional().default('en'), name: z.string().max(30).optional().default('') })), async (req, res, next) => {
     try {
       if (!coachEnabled()) throw new HttpError(503, 'coach_disabled');
       const { summary, lang, name } = req.body;

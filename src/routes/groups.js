@@ -1,4 +1,5 @@
-// Groups (Pro): POST /groups · POST /groups/join · GET /groups · POST /groups/:id/summary · DELETE /groups/:id
+// Groups: creating one needs Pro (a friend can join with the code for free).
+// POST /groups · POST /groups/join · GET /groups · POST /groups/:id/summary · DELETE /groups/:id
 // Members push a small public summary of their week; the server never reads habit data for this.
 import { Router } from 'express';
 import { z } from 'zod';
@@ -6,6 +7,7 @@ import { randomInt } from 'node:crypto';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { validate, isUuid } from '../middleware/validate.js';
 import { HttpError } from '../middleware/errors.js';
+import { requirePro } from '../pro.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
@@ -46,7 +48,7 @@ export function groupRoutes(db) {
     return out;
   };
 
-  r.post('/', requireVerified, validate(z.object({ name: z.string().trim().min(1).max(40) })), async (req, res, next) => {
+  r.post('/', requireVerified, requirePro, validate(z.object({ name: z.string().trim().min(1).max(40) })), async (req, res, next) => {
     try {
       const [{ n }] = await db.query('SELECT count(*)::int AS n FROM group_members WHERE user_id = $1', [req.user.id]);
       if (n >= MAX_GROUPS) throw new HttpError(400, 'too_many_groups');

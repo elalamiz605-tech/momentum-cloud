@@ -34,7 +34,10 @@ test('coach status and review through the server', async () => {
   const st = await t.api.get('/coach/status');
   assert.equal(st.status, 200);
   process.env.ANTHROPIC_API_KEY = 'test-key';
-  const res = await t.api.post('/coach/review').set(auth).send({ summary: 'Semaine du 23 au 29 nov. Réussite : 80 %.', lang: 'fr', name: 'Ziad' });
+  const free = await t.api.post('/coach/review').set(auth).send({ summary: 'Semaine du 23 au 29 nov. Réussite : 80 %.', lang: 'fr' });
+  assert.equal(free.status, 403); assert.equal(free.body.error, 'pro_required'); // the AI coach needs Pro
+  await t.makePro('coach@example.com');
+  const res =await t.api.post('/coach/review').set(auth).send({ summary: 'Semaine du 23 au 29 nov. Réussite : 80 %.', lang: 'fr', name: 'Ziad' });
   assert.equal(res.status, 200);
   assert.match(res.body.text, /^Bilan de test/);
   delete process.env.ANTHROPIC_API_KEY;

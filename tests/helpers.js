@@ -26,5 +26,7 @@ export async function testApp({ fetchImpl: customFetch } = {}) {
     const token = new URL(mail.link).searchParams.get('verify');
     return api.post('/auth/verify').send({ token });
   };
-  return { db, app, api, register, verify, sent, outbox, close: () => db.close() };
+  // Gives an account 30 days of Pro (as a payment would).
+  const makePro = (email) => db.query(`UPDATE users SET pro_until = now() + interval '30 days' WHERE email = $1`, [email]);
+  return { db, app, api, register, verify, makePro, sent, outbox, close: () => db.close() };
 }
